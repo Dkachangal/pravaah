@@ -1,41 +1,26 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Pravaah Hand #2: Procedural 9:16 (720x1280) Satisfaction Loop & ASMR/Musical Video Generator
-- Fetches the target queued prompt from Cloudflare Worker /state (zero giant workflow inputs)
-- Dynamically configures one of 6 seamless procedural physics/geometry engines + stereo synth audio
-- Renders 720x1280 30fps H.264 MP4 via NumPy + Pillow + FFmpeg
-- Uploads directly to Google Drive Store Room and posts results to Cloudflare Worker /callback
+Pravaah Hand #2: Dynamic Multi-Style 9:16 (720x1280) Viral Loop & Audio Generator
+- Adapts dynamically to ANY prompt from Cloudflare Brain (/state) with zero hardcoded topics
+- Supports 10 distinct visual motion archetypes + 3D perspective/lighting/trails + dynamic audio synthesis
+- Strict real-float & bounds guards so it never hits TypeError/IndexError/ValueError
+- Encodes 720x1280 30fps H.264 + 44.1kHz stereo AAC via FFmpeg, uploads to Google Drive, and hits /callback
 """
 import os
 import re
-import sys
 import math
 import json
 import wave
-import struct
 import argparse
 import subprocess
 from datetime import datetime, timezone
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFont
 import requests
 
 SCHEME = "https:" + "//"
-
-
-def clean_url(raw):
-    s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", str(raw or "").strip())
-    return s.replace(SCHEME + SCHEME, SCHEME).strip()
-
-
-try:
-    from scripts.gemini_engine import GeminiEngine
-    from scripts.gdrive_uploader import upload_video_to_drive
-except ModuleNotFoundError:
-    from gemini_engine import GeminiEngine
-    from gdrive_uploader import upload_video_to_drive
 
 WIDTH = 720
 HEIGHT = 1280
@@ -48,46 +33,112 @@ SCALES = {
     "g_minor_pent": [392.00, 466.16, 523.25, 587.33, 698.46, 783.99, 932.33, 1046.50],
     "cs_minor_pent": [554.37, 659.25, 739.99, 830.61, 987.77, 1108.73, 1318.51, 1479.98],
     "c_major_pent": [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51],
+    "f_lydian": [349.23, 392.00, 440.00, 523.25, 587.33, 659.25, 783.99, 880.00],
 }
+
+ARCHETYPES = (
+    "perspective_tunnel",
+    "harmonic_wave_bars",
+    "orbit_pendulum_system",
+    "baffle_pinball_cascade",
+    "slice_recombine_matrix",
+    "tessellation_lock_grid",
+    "vortex_spiral_flow",
+    "spring_wave_lattice",
+    "swarm_attractor_field",
+    "kaleidoscope_geometry",
+)
+
+
+def clean_url(raw):
+    s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", str(raw or "").strip())
+    return s.replace(SCHEME + SCHEME, SCHEME).strip()
 
 
 def env_clean(name, default=""):
     return os.getenv(name, default).strip().strip('"').strip("'")
 
 
+def safe_float(val, default=0.0):
+    try:
+        x = float(val)
+        return default if (math.isnan(x) or math.isinf(x)) else x
+    except Exception:
+        return float(default)
+
+
+def safe_pow(base, exp):
+    """Guarantees a real non-negative float without ever returning a complex number."""
+    b = max(0.0, safe_float(base, 0.0))
+    e = safe_float(exp, 1.0)
+    if b == 0.0:
+        return 0.0 if e > 0 else 1.0
+    try:
+        res = math.pow(b, e)
+        if isinstance(res, complex) or math.isnan(res) or math.isinf(res):
+            return 0.0
+        return float(res)
+    except Exception:
+        return 0.0
+
+
+def clamp01(x):
+    v = safe_float(x, 0.0)
+    return 0.0 if v < 0.0 else (1.0 if v > 1.0 else v)
+
+
+def clamp_int(x, lo, hi):
+    v = int(round(safe_float(x, lo)))
+    return max(int(lo), min(int(hi), v))
+
+
+def rgba(rgb, alpha=255):
+    r = clamp_int(rgb[0], 0, 255)
+    g = clamp_int(rgb[1], 0, 255)
+    b = clamp_int(rgb[2], 0, 255)
+    a = clamp_int(alpha, 0, 255)
+    return (r, g, b, a)
+
+
 def hex_to_rgb(h, fallback=(56, 189, 248)):
     s = str(h or "").strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(ch * 2 for ch in s)
     if len(s) == 6:
         try:
-            return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+            return (
+                clamp_int(int(s[0:2], 16), 0, 255),
+                clamp_int(int(s[2:4], 16), 0, 255),
+                clamp_int(int(s[4:6], 16), 0, 255),
+            )
         except ValueError:
             pass
-    return fallback
+    return tuple(fallback)
 
 
 def lerp_color(c1, c2, t):
-    t = max(0.0, min(1.0, float(t)))
+    k = clamp01(t)
     return (
-        int(c1[0] + (c2[0] - c1[0]) * t),
-        int(c1[1] + (c2[1] - c1[1]) * t),
-        int(c1[2] + (c2[2] - c1[2]) * t),
+        clamp_int(c1[0] + (c2[0] - c1[0]) * k, 0, 255),
+        clamp_int(c1[1] + (c2[1] - c1[1]) * k, 0, 255),
+        clamp_int(c1[2] + (c2[2] - c1[2]) * k, 0, 255),
     )
 
 
-def build_gradient_bg(top_rgb, bot_rgb, glow_rgb=None, glow_center=(0.5, 0.48)):
+def build_gradient_bg(top_rgb, bot_rgb, glow_rgb=None, glow_center=(0.5, 0.48), glow_strength=0.25):
     y = np.linspace(0.0, 1.0, HEIGHT, dtype=np.float32)[:, None, None]
     top = np.array(top_rgb, dtype=np.float32)[None, None, :]
     bot = np.array(bot_rgb, dtype=np.float32)[None, None, :]
     bg = top * (1.0 - y) + bot * y
     bg = np.repeat(bg, WIDTH, axis=1)
 
-    if glow_rgb is not None:
+    if glow_rgb is not None and glow_strength > 0:
         yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
-        dx = (xx / WIDTH - glow_center[0]) * (WIDTH / HEIGHT)
-        dy = yy / HEIGHT - glow_center[1]
-        dist = np.sqrt(dx * dx + dy * dy)
-        radial = np.exp(- (dist ** 2) / 0.14)[:, :, None]
-        bg = bg + radial * np.array(glow_rgb, dtype=np.float32)[None, None, :] * 0.28
+        dx = (xx / float(WIDTH) - clamp01(glow_center[0])) * (float(WIDTH) / float(HEIGHT))
+        dy = yy / float(HEIGHT) - clamp01(glow_center[1])
+        dist_sq = dx * dx + dy * dy
+        radial = np.exp(-dist_sq / 0.14)[:, :, None]
+        bg = bg + radial * np.array(glow_rgb, dtype=np.float32)[None, None, :] * float(glow_strength)
 
     return np.clip(bg, 0, 255).astype(np.uint8)
 
@@ -101,7 +152,7 @@ def load_font(size):
     for path in candidates:
         if os.path.exists(path):
             try:
-                return ImageFont.truetype(path, size)
+                return ImageFont.truetype(path, clamp_int(size, 12, 96))
             except Exception:
                 pass
     return ImageFont.load_default()
@@ -109,89 +160,150 @@ def load_font(size):
 
 def draw_hook_overlays(img, hook_text, bottom_tag, is_dark=True):
     draw = ImageDraw.Draw(img, "RGBA")
-    fg = (255, 255, 255, 245) if is_dark else (28, 25, 38, 245)
-    pill_bg = (10, 12, 20, 130) if is_dark else (255, 255, 255, 165)
-    sub_fg = (215, 225, 240, 205) if is_dark else (55, 50, 75, 210)
+    fg = (255, 255, 255, 248) if is_dark else (24, 22, 34, 248)
+    pill_bg = (8, 10, 18, 135) if is_dark else (255, 255, 255, 175)
+    sub_fg = (220, 230, 245, 210) if is_dark else (52, 48, 72, 215)
 
-    if hook_text:
-        font_top = load_font(44)
-        txt = str(hook_text).strip().upper()[:32]
-        bbox = draw.textbbox((0, 0), txt, font=font_top)
-        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        x = (WIDTH - tw) // 2
-        y = 148
-        draw.rounded_rectangle([x - 24, y - 12, x + tw + 24, y + th + 16], radius=18, fill=pill_bg)
-        draw.text((x, y), txt, font=font_top, fill=fg)
+    hook = re.sub(r"\s+", " ", str(hook_text or "")).strip().upper()[:30]
+    if hook:
+        font_top = load_font(42)
+        bbox = draw.textbbox((0, 0), hook, font=font_top)
+        tw = max(1, bbox[2] - bbox[0])
+        th = max(1, bbox[3] - bbox[1])
+        x = max(20, (WIDTH - tw) // 2)
+        y = 142
+        draw.rounded_rectangle([x - 22, y - 10, x + tw + 22, y + th + 14], radius=18, fill=pill_bg)
+        draw.text((x, y), hook, font=font_top, fill=fg)
 
-    if bottom_tag:
-        font_bot = load_font(28)
-        btxt = str(bottom_tag).strip()[:32]
-        bbox = draw.textbbox((0, 0), btxt, font=font_bot)
-        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        x = (WIDTH - tw) // 2
-        y = 1075
+    tag = re.sub(r"\s+", " ", str(bottom_tag or "")).strip()[:30]
+    if tag:
+        font_bot = load_font(26)
+        bbox = draw.textbbox((0, 0), tag, font=font_bot)
+        tw = max(1, bbox[2] - bbox[0])
+        th = max(1, bbox[3] - bbox[1])
+        x = max(20, (WIDTH - tw) // 2)
+        y = 1085
         draw.rounded_rectangle([x - 18, y - 8, x + tw + 18, y + th + 10], radius=14, fill=pill_bg)
-        draw.text((x, y), btxt, font=font_bot, fill=sub_fg)
+        draw.text((x, y), tag, font=font_bot, fill=sub_fg)
 
 
-def select_engine_config(prompt_obj):
-    """Maps any Brain content_prompt JSON into deterministic visual + audio parameters."""
-    text_blob = json.dumps(prompt_obj, ensure_ascii=False).lower()
-    raw_palette = (prompt_obj.get("visual_spec") or {}).get("color_palette") or []
-    rgb_palette = [hex_to_rgb(c) for c in raw_palette if isinstance(c, str)]
+def _seed_from_id(text):
+    h = 2166136261
+    for ch in str(text or "pravaah"):
+        h ^= ord(ch)
+        h = (h * 16777619) & 0xFFFFFFFF
+    return h
 
-    if any(k in text_blob for k in ("hexagon", "tile", "pastel", "clay", "extrusion", "bar", "ripple")):
-        archetype = "pastel_wave_bars"
-    elif any(k in text_blob for k in ("gyro", "gimbal", "triple-ring", "clearance")):
-        archetype = "gyro_weave"
-    elif any(k in text_blob for k in ("plinko", "peg", "spectrum", "cog", "gear", "spiral run")):
-        archetype = "neon_plinko_spectrum"
-    elif any(k in text_blob for k in ("pendulum", "stair", "double-helix", "marble")):
-        archetype = "pendulum_wave"
-    elif any(k in text_blob for k in ("gelatin", "slice", "guillotine", "laser", "wire", "cube")):
-        archetype = "laser_slice_grid"
+
+def parse_prompt_spec(prompt_obj):
+    """Extracts dynamic visual, motion, color, timing, and audio parameters from any prompt JSON."""
+    obj = prompt_obj if isinstance(prompt_obj, dict) else {}
+    vis = obj.get("visual_spec") if isinstance(obj.get("visual_spec"), dict) else {}
+    aud = obj.get("audio_spec") if isinstance(obj.get("audio_spec"), dict) else {}
+
+    pid = str(obj.get("prompt_id") or obj.get("concept_title") or "loop")
+    seed = _seed_from_id(pid)
+
+    blob = " ".join([
+        str(obj.get("concept_title") or ""),
+        str(obj.get("on_screen_hook") or ""),
+        str(vis.get("mechanic") or ""),
+        str(vis.get("background_style") or ""),
+        str(vis.get("loop_closure") or ""),
+        str(aud.get("style") or ""),
+        str(aud.get("scale_or_bpm") or ""),
+        str(aud.get("sync_rule") or ""),
+    ]).lower()
+
+    # Keyword scoring across 10 genuinely distinct visual architectures
+    scores = {k: 0 for k in ARCHETYPES}
+    keyword_map = {
+        "perspective_tunnel": ("tunnel", "portal", "depth", "corridor", "perspective", "warp", "zoom", "infinity", "hypercube", "horizon"),
+        "harmonic_wave_bars": ("bar", "wave", "ripple", "spectrum", "equalizer", "piano", "marimba", "chime", "column", "acoustic"),
+        "orbit_pendulum_system": ("pendulum", "orbit", "gyro", "gimbal", "ring", "clockwork", "gear", "cog", "planet", "satellite"),
+        "baffle_pinball_cascade": ("plinko", "peg", "pinball", "baffle", "bounce", "drop", "marble", "ball", "chute", "funnel"),
+        "slice_recombine_matrix": ("slice", "cut", "blade", "laser", "wire", "split", "divide", "merge", "recombine", "gelatin", "cube"),
+        "tessellation_lock_grid": ("hexagon", "tile", "grid", "tessellat", "lock", "seal", "piston", "press", "mosaic", "brick"),
+        "vortex_spiral_flow": ("vortex", "spiral", "helix", "swirl", "whirlpool", "tornado", "concentric", "coil"),
+        "spring_wave_lattice": ("spring", "cloth", "mesh", "lattice", "string", "rope", "pendulum wave", "oscillat", "elastic"),
+        "swarm_attractor_field": ("swarm", "particle", "flock", "attractor", "magnetic", "field", "nebula", "spark", "dot"),
+        "kaleidoscope_geometry": ("kaleidoscope", "mandala", "symmetry", "prism", "star", "polygon", "crystal", "fractal"),
+    }
+    for arch, words in keyword_map.items():
+        for w in words:
+            if w in blob:
+                scores[arch] += 2 if len(w) > 5 else 1
+
+    best_score = max(scores.values())
+    if best_score > 0:
+        tied = [k for k, v in scores.items() if v == best_score]
+        archetype = tied[seed % len(tied)]
     else:
-        archetype = "concentric_rings"
+        archetype = ARCHETYPES[seed % len(ARCHETYPES)]
 
-    if "eb" in text_blob or "e-flat" in text_blob:
-        scale_key = "eb_major_pent"
-    elif "g-minor" in text_blob or "g minor" in text_blob:
-        scale_key = "g_minor_pent"
-    elif "c-sharp" in text_blob or "c# minor" in text_blob:
-        scale_key = "cs_minor_pent"
-    elif "d-major" in text_blob or "d major" in text_blob:
-        scale_key = "d_major_pent"
-    else:
-        scale_key = "c_major_pent"
+    # Color palette extraction
+    raw_pal = vis.get("color_palette") if isinstance(vis.get("color_palette"), list) else []
+    parsed_colors = [hex_to_rgb(c) for c in raw_pal if isinstance(c, str) and c.strip()]
 
-    duration = int(prompt_obj.get("duration_sec", 16) or 16)
-    duration = max(14, min(20, duration))
+    bright_colors = [c for c in parsed_colors if (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) >= 105]
+    dark_colors = [c for c in parsed_colors if (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) < 105]
 
-    if archetype == "pastel_wave_bars":
+    bg_hint = str(vis.get("background_style") or "").lower()
+    if "pastel" in bg_hint or "light" in bg_hint or "white" in bg_hint or "cream" in bg_hint or "ivory" in bg_hint:
         is_dark = False
-        bg_top = (237, 233, 254)
-        bg_bot = (216, 210, 252)
-        accents = rgb_palette if len(rgb_palette) >= 3 else [
-            (251, 113, 133),
-            (251, 191, 36),
-            (52, 211, 153),
-            (56, 189, 248),
-            (167, 139, 250),
-        ]
-    else:
+    elif "dark" in bg_hint or "obsidian" in bg_hint or "void" in bg_hint or "black" in bg_hint or "neon" in bg_hint:
         is_dark = True
-        bg_top = rgb_palette[0] if rgb_palette and sum(rgb_palette[0]) < 120 else (10, 12, 22)
-        bg_bot = (max(4, bg_top[0] - 5), max(5, bg_top[1] - 5), max(10, bg_top[2] - 8))
-        bright = [c for c in rgb_palette if sum(c) >= 140]
-        accents = bright if len(bright) >= 2 else [
-            (56, 189, 248),
-            (168, 85, 247),
-            (244, 63, 94),
-            (52, 211, 153),
-            (251, 191, 36),
-        ]
+    else:
+        is_dark = (seed % 3) != 0  # ~67% dark/neon/rich, ~33% bright/pastel variety
+
+    fallback_palettes = [
+        [(56, 189, 248), (168, 85, 247), (244, 63, 94), (52, 211, 153)],
+        [(251, 191, 36), (251, 113, 133), (56, 189, 248), (192, 132, 252)],
+        [(34, 211, 238), (129, 140, 248), (244, 114, 182), (74, 222, 128)],
+        [(249, 115, 22), (250, 204, 21), (45, 212, 191), (244, 63, 94)],
+    ]
+    accents = bright_colors if len(bright_colors) >= 2 else fallback_palettes[seed % len(fallback_palettes)]
+
+    if is_dark:
+        if dark_colors:
+            bg_top = dark_colors[0]
+            bg_bot = lerp_color(dark_colors[0], (6, 8, 16), 0.55)
+        else:
+            dark_bgs = [(10, 12, 22), (14, 10, 24), (8, 16, 22), (18, 12, 16)]
+            bg_top = dark_bgs[seed % len(dark_bgs)]
+            bg_bot = lerp_color(bg_top, (4, 5, 10), 0.6)
+    else:
+        light_tops = [(238, 242, 255), (254, 243, 235), (240, 253, 250), (248, 245, 255)]
+        light_bots = [(219, 228, 252), (253, 226, 212), (204, 251, 241), (228, 221, 252)]
+        bg_top = light_tops[seed % len(light_tops)]
+        bg_bot = light_bots[seed % len(light_bots)]
+
+    # Scale & audio mode selection
+    if "eb" in blob or "e-flat" in blob:
+        scale_key = "eb_major_pent"
+    elif "g-minor" in blob or "g minor" in blob:
+        scale_key = "g_minor_pent"
+    elif "c-sharp" in blob or "c# minor" in blob:
+        scale_key = "cs_minor_pent"
+    elif "d-major" in blob or "d major" in blob:
+        scale_key = "d_major_pent"
+    elif "lydian" in blob or "ambient" in blob:
+        scale_key = "f_lydian"
+    else:
+        scale_keys = list(SCALES.keys())
+        scale_key = scale_keys[seed % len(scale_keys)]
+
+    if any(k in blob for k in ("sub", "bass", "thud", "drop", "heavy", "hydraulic", "press")):
+        audio_style = "bass_pulse"
+    elif any(k in blob for k in ("click", "snap", "tap", "asmr", "tactile", "pop", "mechanical")):
+        audio_style = "tactile_asmr"
+    else:
+        audio_style = "harmonic_chime"
+
+    duration = clamp_int(obj.get("duration_sec", 16), 14, 20)
 
     return {
+        "seed": seed,
         "archetype": archetype,
         "duration_sec": duration,
         "is_dark": is_dark,
@@ -199,403 +311,433 @@ def select_engine_config(prompt_obj):
         "bg_bot": bg_bot,
         "accents": accents,
         "scale_key": scale_key,
-        "hook_text": prompt_obj.get("on_screen_hook", "WATCH UNTIL THE LOOP"),
-        "bottom_tag": prompt_obj.get("bottom_tag", "oddly satisfying"),
+        "audio_style": audio_style,
+        "hook_text": obj.get("on_screen_hook") or obj.get("concept_title") or "WATCH THE LOOP",
+        "bottom_tag": obj.get("bottom_tag") or ("3D Loop" if is_dark else "Pure Satisfying"),
     }
 
 
-def render_frames_and_events(cfg, ffmpeg_stdin):
-    """Renders 720x1280 30fps frames directly to ffmpeg stdin and logs exact audio trigger events."""
-    archetype = cfg["archetype"]
-    duration = cfg["duration_sec"]
-    total_frames = duration * FPS
-    accents = cfg["accents"]
-    scale = SCALES[cfg["scale_key"]]
-    is_dark = cfg["is_dark"]
+def _draw_glow_orb(draw, x, y, r, col, is_dark=True):
+    rad = max(3, clamp_int(r, 3, 180))
+    xf, yf = safe_float(x, WIDTH / 2), safe_float(y, HEIGHT / 2)
+    if is_dark:
+        halo_r = int(rad * 1.9)
+        draw.ellipse([xf - halo_r, yf - halo_r, xf + halo_r, yf + halo_r], fill=rgba(col, 48))
+    else:
+        draw.ellipse([xf - rad - 3, yf - rad + 5, xf + rad + 3, yf + rad + 7], fill=(30, 25, 45, 36))
+    draw.ellipse([xf - rad, yf - rad, xf + rad, yf + rad], fill=rgba(col, 245))
+    hi_r = max(2, int(rad * 0.34))
+    draw.ellipse(
+        [xf - rad * 0.42 - hi_r, yf - rad * 0.45 - hi_r, xf - rad * 0.42 + hi_r, yf - rad * 0.45 + hi_r],
+        fill=(255, 255, 255, 225),
+    )
+
+
+def render_frames_and_events(spec, ffmpeg_stdin):
+    """Renders 720x1280 30fps loop frames and emits synchronized audio events."""
+    archetype = spec["archetype"]
+    duration = spec["duration_sec"]
+    total_frames = max(30, duration * FPS)
+    accents = spec["accents"]
+    n_acc = len(accents)
+    scale = SCALES[spec["scale_key"]]
+    n_scale = len(scale)
+    is_dark = spec["is_dark"]
+    audio_style = spec["audio_style"]
+    seed = spec["seed"]
 
     base_bg = build_gradient_bg(
-        cfg["bg_top"],
-        cfg["bg_bot"],
-        glow_rgb=accents[0] if is_dark else (255, 255, 255),
-        glow_center=(0.5, 0.47),
+        spec["bg_top"],
+        spec["bg_bot"],
+        glow_rgb=accents[0],
+        glow_center=(0.5, 0.48),
+        glow_strength=0.26 if is_dark else 0.14,
     )
 
     audio_events = []
-    ripples = []  # [x, y, birth_frame, color]
-    trail_history = []
-
-    cx, cy = WIDTH // 2, int(HEIGHT * 0.48)
+    ripples = []
+    trails = []
+    cx = float(WIDTH) * 0.5
+    cy = float(HEIGHT) * 0.48
 
     for f in range(total_frames):
-        u = f / float(total_frames)  # exact [0, 1) loop phase
+        u = clamp01(f / float(total_frames))  # exact periodic phase in [0, 1)
         t_sec = f / float(FPS)
+        two_pi_u = 2.0 * math.pi * u
 
         img = Image.fromarray(base_bg.copy(), mode="RGB")
         draw = ImageDraw.Draw(img, "RGBA")
 
-        if archetype == "pastel_wave_bars":
-            # Inspired by video_2.mp4: floor reflection + rainbow 3D bars tapped into a harmonic wave
-            horizon_y = 770
-            draw.rectangle([0, horizon_y, WIDTH, HEIGHT], fill=(205, 198, 246, 255))
-            draw.line([(0, horizon_y), (WIDTH, horizon_y)], fill=(255, 255, 255, 190), width=3)
+        if archetype == "perspective_tunnel":
+            # 3D perspective nested frames/polygons zooming seamlessly into the viewer
+            n_rings = 14
+            for k in range(n_rings):
+                depth = ((k / float(n_rings)) + u) % 1.0  # 0 (far) -> 1 (near)
+                prev_depth = ((k / float(n_rings)) + ((f - 1) % total_frames) / float(total_frames)) % 1.0
+                if prev_depth > depth + 0.5:
+                    note = scale[k % n_scale]
+                    audio_events.append((t_sec, note, 0.0, audio_style, 0.72))
+                    ripples.append([cx, cy, f, accents[k % n_acc]])
 
-            n_bars = 16
-            bar_w = 28
-            gap = 6
+                persp = safe_pow(depth, 1.85)
+                half_w = 24.0 + persp * 420.0
+                half_h = 38.0 + persp * 680.0
+                sway_x = math.sin(two_pi_u + k * 0.45 + (seed % 5)) * (26.0 * (1.0 - persp * 0.6))
+                sway_y = math.cos(two_pi_u + k * 0.35) * (20.0 * (1.0 - persp * 0.6))
+                col = lerp_color(accents[k % n_acc], accents[(k + 1) % n_acc], persp)
+                alpha = clamp_int(35 + persp * 205, 35, 240)
+                w_line = clamp_int(2 + persp * 9, 2, 11)
+
+                x0, y0 = cx + sway_x - half_w, cy + sway_y - half_h
+                x1, y1 = cx + sway_x + half_w, cy + sway_y + half_h
+                draw.rounded_rectangle([x0, y0, x1, y1], radius=clamp_int(14 + persp * 45, 14, 65), outline=rgba(col, alpha), width=w_line)
+
+        elif archetype == "harmonic_wave_bars":
+            # Sculpted vertical columns oscillating in a standing/traveling wave with floor mirror
+            horizon_y = 820.0 if not is_dark else 860.0
+            n_bars = 15
+            bar_w = 30.0
+            gap = 8.0
             total_w = n_bars * bar_w + (n_bars - 1) * gap
-            start_x = (WIDTH - total_w) // 2
-            base_h = 210
+            start_x = cx - total_w * 0.5
+
+            if not is_dark:
+                draw.rectangle([0, horizon_y, WIDTH, HEIGHT], fill=(205, 198, 245, 130))
+            draw.line([(start_x - 16, horizon_y), (start_x + total_w + 16, horizon_y)], fill=rgba(accents[0], 120), width=2)
 
             for i in range(n_bars):
-                # Phase 1 (0..0.32): sequential click tap; Phase 2 (0.32..0.88): sine wave ripple; Phase 3 (0.88..1.0): seamless lock
-                tap_u = 0.04 + (i / n_bars) * 0.26
-                if abs(u - tap_u) < (0.5 / total_frames):
-                    audio_events.append((t_sec, scale[i % len(scale)], (i / (n_bars - 1)) * 2 - 1, "click_chime", 0.85))
-                    ripples.append([start_x + i * (bar_w + gap) + bar_w // 2, horizon_y - base_h - 30, f, accents[i % len(accents)]])
+                phase = two_pi_u * 2.0 - i * 0.42
+                prev_phase = 2.0 * math.pi * (((f - 1) % total_frames) / float(total_frames)) * 2.0 - i * 0.42
+                wave_val = math.sin(phase)
+                prev_val = math.sin(prev_phase)
 
-                tap_bump = math.exp(-((u - tap_u) ** 2) / 0.00025) * 44.0
+                if prev_val < 0.88 <= wave_val and i % 2 == 0:
+                    pan = (i / float(max(1, n_bars - 1))) * 2.0 - 1.0
+                    audio_events.append((t_sec, scale[i % n_scale], pan, audio_style, 0.72))
+                    ripples.append([start_x + i * (bar_w + gap) + bar_w * 0.5, horizon_y - 140 - wave_val * 70, f, accents[i % n_acc]])
 
-                if 0.30 <= u <= 0.92:
-                    wu = (u - 0.30) / 0.62
-                    env = math.sin(math.pi * wu) ** 1.4
-                    wave_offset = env * 135.0 * math.sin(2.0 * math.pi * (3.0 * wu - i * 0.11))
-                    # Chime on wave crest crossings
-                    prev_wu = max(0.0, wu - (1.0 / (total_frames * 0.62)))
-                    s_now = math.sin(2.0 * math.pi * (3.0 * wu - i * 0.11))
-                    s_prev = math.sin(2.0 * math.pi * (3.0 * prev_wu - i * 0.11))
-                    if s_prev < 0.92 <= s_now and i % 2 == 0:
-                        audio_events.append((t_sec, scale[(i // 2) % len(scale)], (i / (n_bars - 1)) * 2 - 1, "chime", 0.65))
-                else:
-                    wave_offset = 0.0
-
-                col = lerp_color(accents[i % len(accents)], accents[(i + 1) % len(accents)], i / max(1, n_bars - 1))
-                top_col = lerp_color(col, (255, 255, 255), 0.35)
-                side_col = lerp_color(col, (35, 30, 55), 0.25)
-
+                h_bar = max(48.0, 155.0 + wave_val * 88.0)
+                col = lerp_color(accents[i % n_acc], accents[(i + 1) % n_acc], i / float(max(1, n_bars - 1)))
                 bx = start_x + i * (bar_w + gap)
-                y_bottom = horizon_y - 16 - max(0.0, wave_offset * 0.45 + tap_bump * 0.5)
-                y_top = y_bottom - base_h - wave_offset * 0.55 - tap_bump * 0.5
+                y_bot = horizon_y - 8.0
+                y_top = y_bot - h_bar
 
-                # Floor reflection (mirrored below horizon_y)
-                dist_above = horizon_y - y_bottom
-                ref_top = horizon_y + dist_above
-                ref_bot = ref_top + (y_bottom - y_top) * 0.72
-                draw.rounded_rectangle(
-                    [bx, int(ref_top), bx + bar_w, int(min(HEIGHT - 20, ref_bot))],
-                    radius=7,
-                    fill=(col[0], col[1], col[2], 62),
-                )
+                # Reflection below horizon
+                ref_h = min(HEIGHT - horizon_y - 20.0, h_bar * 0.65)
+                draw.rounded_rectangle([bx, horizon_y + 8.0, bx + bar_w, horizon_y + 8.0 + ref_h], radius=8, fill=rgba(col, 55))
+                draw.rounded_rectangle([bx, y_top, bx + bar_w, y_bot], radius=9, fill=rgba(col, 240))
+                draw.rounded_rectangle([bx + 3, y_top + 3, bx + bar_w - 3, y_top + 14], radius=5, fill=(255, 255, 255, 190))
 
-                # Main 3D bar
-                draw.rounded_rectangle([bx, int(y_top), bx + bar_w, int(y_bottom)], radius=8, fill=col + (255,))
-                draw.rectangle([bx + bar_w - 6, int(y_top) + 6, bx + bar_w, int(y_bottom) - 6], fill=side_col + (220,))
-                draw.rounded_rectangle([bx + 2, int(y_top) + 2, bx + bar_w - 2, int(y_top) + 14], radius=5, fill=top_col + (235,))
+        elif archetype == "orbit_pendulum_system":
+            # Nested orbital tracks + counter-rotating glowing spheres
+            n_orbits = 5
+            for idx in range(n_orbits):
+                rad = 78.0 + idx * 54.0
+                col = accents[idx % n_acc]
+                direction = 1.0 if (idx % 2 == 0) else -1.0
+                turns = 1.0 + (idx % 3)
+                ang = direction * turns * two_pi_u + (idx * 0.7)
+                prev_ang = direction * turns * (2.0 * math.pi * (((f - 1) % total_frames) / float(total_frames))) + (idx * 0.7)
 
-        elif archetype == "neon_plinko_spectrum":
-            # Inspired by video_1.mp4: neon Plinko orbs leaving glowing trails + bottom spectrum bars
-            rows = 7
-            peg_top = 340
-            peg_dy = 76
-            peg_dx = 68
-            bar_count = 14
-            bar_heights = [45.0] * bar_count
+                draw.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=rgba(col, 95), width=3)
 
-            # Deterministic 4 looping orbs staggered by 0.25 phase
-            for orb_idx in range(4):
-                ou = (u + orb_idx * 0.25) % 1.0
-                col = accents[orb_idx % len(accents)]
-                if ou < 0.78:
-                    p = ou / 0.78
-                    row_f = p * rows
-                    r_idx = min(rows - 1, int(row_f))
-                    frac = row_f - r_idx
-                    # Deterministic zig-zag path
-                    path_seed = (orb_idx * 3 + r_idx) % 2
-                    dir_sign = 1 if path_seed == 0 else -1
-                    x_shift = math.sin(r_idx * 1.7 + orb_idx) * 1.4
-                    ox = cx + (x_shift + dir_sign * (frac - 0.5)) * peg_dx
-                    oy = peg_top + r_idx * peg_dy + (frac ** 1.35) * peg_dy - math.sin(math.pi * frac) * 18
+                px = cx + rad * math.cos(ang)
+                py = cy + rad * math.sin(ang)
+                trails.append((f, px, py, col, 14))
 
-                    if frac < (1.0 / (total_frames * 0.78 / rows)):
-                        note = scale[(orb_idx + r_idx) % len(scale)]
-                        pan = max(-1.0, min(1.0, (ox - cx) / 280.0))
-                        audio_events.append((t_sec, note, pan, "marimba", 0.8))
-                        ripples.append([ox, peg_top + r_idx * peg_dy, f, col])
+                if math.cos(prev_ang) < 0.0 <= math.cos(ang):
+                    pan = math.sin(ang)
+                    audio_events.append((t_sec, scale[idx % n_scale], pan, audio_style, 0.75))
+                    ripples.append([px, py, f, col])
 
-                    trail_history.append((orb_idx, f, ox, oy, col))
-                    b_idx = int(max(0, min(bar_count - 1, (ox - (cx - 280)) / (560 / bar_count))))
-                    bar_heights[b_idx] += 95.0 * (p ** 2)
-                else:
-                    # Smooth drain phase for perfect loop closure
-                    drain = 1.0 - (ou - 0.78) / 0.22
-                    b_idx = (orb_idx * 3 + 2) % bar_count
-                    bar_heights[b_idx] += 95.0 * drain
+            trails = [t for t in trails if (f - t[0]) <= 16]
+            for _, bf, tx, ty, tcol, trad in trails:
+                age = clamp01((f - bf) / 16.0)
+                draw.ellipse([tx - trad * (1 - age * 0.5), ty - trad * (1 - age * 0.5), tx + trad * (1 - age * 0.5), ty + trad * (1 - age * 0.5)], fill=rgba(tcol, int(150 * (1.0 - age))))
 
-            # Draw pegs
+            for idx in range(n_orbits):
+                rad = 78.0 + idx * 54.0
+                col = accents[idx % n_acc]
+                direction = 1.0 if (idx % 2 == 0) else -1.0
+                ang = direction * (1.0 + (idx % 3)) * two_pi_u + (idx * 0.7)
+                _draw_glow_orb(draw, cx + rad * math.cos(ang), cy + rad * math.sin(ang), 15, col, is_dark=is_dark)
+
+        elif archetype == "baffle_pinball_cascade":
+            # Angled deflector baffles + multi-ball deterministic bounce cascade
+            rows = 6
+            top_y = 330.0
+            dy = 88.0
             for r in range(rows):
-                cols_in_row = r + 3
-                row_w = (cols_in_row - 1) * peg_dx
-                for c in range(cols_in_row):
-                    px = cx - row_w / 2 + c * peg_dx
-                    py = peg_top + r * peg_dy
-                    draw.ellipse([px - 10, py - 10, px + 10, py + 10], fill=(255, 255, 255, 35))
-                    draw.ellipse([px - 5, py - 5, px + 5, py + 5], fill=(235, 245, 255, 225))
+                n_baffles = 3 + (r % 2)
+                span = 460.0
+                for b in range(n_baffles):
+                    bx = (cx - span * 0.5) + (b + 0.5) * (span / float(n_baffles))
+                    by = top_y + r * dy
+                    tilt = 0.28 if ((r + b) % 2 == 0) else -0.28
+                    half_len = 36.0
+                    x_a = bx - half_len * math.cos(tilt)
+                    y_a = by - half_len * math.sin(tilt)
+                    x_b = bx + half_len * math.cos(tilt)
+                    y_b = by + half_len * math.sin(tilt)
+                    bcol = accents[(r + b) % n_acc]
+                    draw.line([(x_a, y_a), (x_b, y_b)], fill=rgba(bcol, 230), width=7)
 
-            # Draw glowing orb trails
-            trail_history = [item for item in trail_history if f - item[1] <= 18]
-            for _, bf, tx, ty, tcol in trail_history:
-                age = (f - bf) / 18.0
-                rad = int(16 * (1.0 - age * 0.65))
-                alpha = int(175 * (1.0 - age))
-                draw.ellipse([tx - rad, ty - rad, tx + rad, ty + rad], fill=tcol + (alpha,))
+            n_balls = 3
+            for bi in range(n_balls):
+                bu = (u + bi / float(n_balls)) % 1.0
+                col = accents[bi % n_acc]
+                fall_pos = bu * rows
+                r_idx = clamp_int(fall_pos, 0, rows - 1)
+                frac = clamp01(fall_pos - r_idx)
+                bounce_arc = 4.0 * frac * (1.0 - frac) * 26.0
+                lane_wave = math.sin(two_pi_u * 2.0 + bi * 2.1 + r_idx * 0.9) * 185.0
+                bx = cx + lane_wave * math.cos(frac * math.pi * 0.5)
+                by = top_y + fall_pos * dy - bounce_arc
 
-            # Bottom spectrum equalizer bars
-            spec_y = 1015
-            bw = 34
-            bgap = 8
-            sw = bar_count * bw + (bar_count - 1) * bgap
-            sx0 = (WIDTH - sw) // 2
-            for bi in range(bar_count):
-                bcol = accents[bi % len(accents)]
-                bh = min(195, int(bar_heights[bi] + 22 * math.sin(2 * math.pi * u + bi * 0.5)))
-                bx = sx0 + bi * (bw + bgap)
-                draw.rounded_rectangle([bx, spec_y - bh, bx + bw, spec_y], radius=8, fill=bcol + (230,))
-                draw.rounded_rectangle([bx + 3, spec_y - bh + 3, bx + bw - 3, spec_y - bh + 12], radius=4, fill=(255, 255, 255, 190))
+                trails.append((f, bx, by, col, 15))
+                if frac < 0.08:
+                    pan = max(-1.0, min(1.0, (bx - cx) / 260.0))
+                    audio_events.append((t_sec, scale[(r_idx + bi) % n_scale], pan, audio_style, 0.78))
+                    ripples.append([bx, by, f, col])
 
-        elif archetype == "gyro_weave":
-            # Triple-ring gimbal with sub-millimeter aperture clearance
-            radii = [250, 185, 120]
-            speeds = [1.0, -2.0, 3.0]
-            for idx, (rad, spd) in enumerate(zip(radii, speeds)):
-                ang = 2.0 * math.pi * spd * u
-                tilt = 0.55 + 0.45 * abs(math.cos(ang))
-                rx = rad
-                ry = max(28, int(rad * tilt))
-                rcol = accents[idx % len(accents)]
-                draw.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], outline=rcol + (75,), width=14)
-                draw.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], outline=rcol + (240,), width=5)
+            trails = [t for t in trails if (f - t[0]) <= 15]
+            for _, bf, tx, ty, tcol, trad in trails:
+                age = clamp01((f - bf) / 15.0)
+                draw.ellipse([tx - trad * (1 - age * 0.5), ty - trad * (1 - age * 0.5), tx + trad * (1 - age * 0.5), ty + trad * (1 - age * 0.5)], fill=rgba(tcol, int(145 * (1.0 - age))))
 
-            # Vertical weaving chrome/neon sphere passing apertures at u = 0.25, 0.50, 0.75
-            orb_y = cy - math.cos(2.0 * math.pi * u) * 310
-            orb_x = cx + math.sin(4.0 * math.pi * u) * 36
-            orb_col = accents[0]
-            trail_history.append((0, f, orb_x, orb_y, orb_col))
-            trail_history = [item for item in trail_history if f - item[1] <= 16]
-            for _, bf, tx, ty, tcol in trail_history:
-                age = (f - bf) / 16.0
-                r = int(20 * (1.0 - age * 0.6))
-                draw.ellipse([tx - r, ty - r, tx + r, ty + r], fill=tcol + (int(180 * (1.0 - age)),))
-            draw.ellipse([orb_x - 20, orb_y - 20, orb_x + 20, orb_y + 20], fill=(245, 250, 255, 255))
-            draw.ellipse([orb_x - 10, orb_y - 12, orb_x - 2, orb_y - 4], fill=(255, 255, 255, 255))
+            for bi in range(n_balls):
+                bu = (u + bi / float(n_balls)) % 1.0
+                fall_pos = bu * rows
+                r_idx = clamp_int(fall_pos, 0, rows - 1)
+                frac = clamp01(fall_pos - r_idx)
+                bounce_arc = 4.0 * frac * (1.0 - frac) * 26.0
+                lane_wave = math.sin(two_pi_u * 2.0 + bi * 2.1 + r_idx * 0.9) * 185.0
+                _draw_glow_orb(draw, cx + lane_wave * math.cos(frac * math.pi * 0.5), top_y + fall_pos * dy - bounce_arc, 16, accents[bi % n_acc], is_dark=is_dark)
 
-            for pass_idx, pu in enumerate((0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875)):
-                if abs(u - pu) < (0.5 / total_frames):
-                    audio_events.append((t_sec, scale[pass_idx % len(scale)], 0.0, "crystal_bell", 0.9))
-                    ripples.append([orb_x, orb_y, f, accents[pass_idx % len(accents)]])
+        elif archetype == "slice_recombine_matrix":
+            # Smooth periodic separation & snap-together re-fusion of rounded blocks with laser scanlines
+            n_cols = 4
+            n_rows = 5
+            cell = 78.0
+            # Periodic smooth pulse: 0 -> 1 -> 0 over each full loop
+            pulse = 0.5 - 0.5 * math.cos(two_pi_u)
+            prev_pulse = 0.5 - 0.5 * math.cos(2.0 * math.pi * (((f - 1) % total_frames) / float(total_frames)))
+            if prev_pulse < 0.95 <= pulse or (pulse <= 0.05 < prev_pulse):
+                audio_events.append((t_sec, scale[f % n_scale], 0.0, audio_style, 0.8))
+                ripples.append([cx, cy, f, accents[0]])
 
-        elif archetype == "pendulum_wave":
-            # 14-orb polyrhythmic harmonic pendulum wave
-            n_orbs = 14
-            top_y = 260
-            bot_y = 980
-            for i in range(n_orbs):
-                cycles = 6 + i
-                phase = 2.0 * math.pi * cycles * u
-                oy = top_y + (i + 0.5) * ((bot_y - top_y) / n_orbs)
-                amp = 240.0
-                ox = cx + amp * math.sin(phase)
-                col = lerp_color(accents[0], accents[min(1, len(accents) - 1)], i / (n_orbs - 1))
+            gap_x = 10.0 + pulse * 34.0
+            gap_y = 10.0 + pulse * 34.0
+            w_all = n_cols * cell + (n_cols - 1) * gap_x
+            h_all = n_rows * cell + (n_rows - 1) * gap_y
+            x0 = cx - w_all * 0.5
+            y0 = cy - h_all * 0.5
 
-                # Center crossing trigger
-                prev_phase = 2.0 * math.pi * cycles * max(0.0, u - 1.0 / total_frames)
-                if math.sin(prev_phase) < 0 <= math.sin(phase):
-                    audio_events.append((t_sec, scale[i % len(scale)], (i / (n_orbs - 1)) * 2 - 1, "kalimba", 0.7))
-                    ripples.append([cx, oy, f, col])
+            for r in range(n_rows):
+                for c in range(n_cols):
+                    col = lerp_color(accents[0], accents[min(1, n_acc - 1)], (r + c) / float(max(1, n_rows + n_cols - 2)))
+                    bx = x0 + c * (cell + gap_x)
+                    by = y0 + r * (cell + gap_y)
+                    draw.rounded_rectangle([bx, by, bx + cell, by + cell], radius=14, fill=rgba(col, 235))
+                    draw.rounded_rectangle([bx + 5, by + 5, bx + cell - 5, by + 16], radius=6, fill=(255, 255, 255, 165))
 
-                draw.line([(cx, top_y - 20), (ox, oy)], fill=col + (75,), width=2)
-                draw.ellipse([ox - 24, oy - 24, ox + 24, oy + 24], fill=col + (70,))
-                draw.ellipse([ox - 15, oy - 15, ox + 15, oy + 15], fill=col + (245,))
-                draw.ellipse([ox - 6, oy - 8, ox - 1, oy - 3], fill=(255, 255, 255, 230))
-
-            draw.line([(cx, top_y - 20), (cx, bot_y + 20)], fill=(255, 255, 255, 45), width=2)
-
-        elif archetype == "laser_slice_grid":
-            # Glowing laser wire grid slicing and re-fusing an elastic 6x6 block matrix
-            grid_n = 6
-            cell = 54
-            slice_u = 0.5 - 0.5 * math.cos(2.0 * math.pi * u)  # 0 -> 1 -> 0 seamlessly
-            spread = slice_u * 26.0
-            jiggle = math.sin(10.0 * math.pi * u) * slice_u * 8.0
-
-            total_span = grid_n * cell + (grid_n - 1) * spread
-            gx0 = cx - total_span / 2
-            gy0 = cy - total_span / 2
-
-            for r in range(grid_n):
-                for c in range(grid_n):
-                    bx = gx0 + c * (cell + spread) + math.sin(r * 1.1 + u * 12) * jiggle
-                    by = gy0 + r * (cell + spread) + math.cos(c * 1.1 + u * 12) * jiggle
-                    bcol = lerp_color(accents[0], accents[min(1, len(accents) - 1)], (r + c) / (2 * grid_n - 2))
-                    draw.rounded_rectangle([bx, by, bx + cell, by + cell], radius=10, fill=bcol + (235,))
-                    draw.rounded_rectangle([bx + 4, by + 4, bx + cell - 4, by + 14], radius=5, fill=(255, 255, 255, 140))
-
-            # Glowing laser cutting wires
+            # Sweeping cutting line across the matrix
+            scan_y = y0 - 20.0 + u * (h_all + 40.0)
             laser_col = accents[-1]
-            for k in range(1, grid_n):
-                lx = gx0 + k * (cell + spread) - spread / 2
-                ly = gy0 + k * (cell + spread) - spread / 2
-                draw.line([(lx, gy0 - 40), (lx, gy0 + total_span + 40)], fill=laser_col + (160,), width=3)
-                draw.line([(gx0 - 40, ly), (gx0 + total_span + 40, ly)], fill=laser_col + (160,), width=3)
+            draw.line([(x0 - 30.0, scan_y), (x0 + w_all + 30.0, scan_y)], fill=rgba(laser_col, 220), width=4)
 
-            for beat in range(8):
-                bu = (beat + 0.5) / 8.0
-                if abs(u - bu) < (0.5 / total_frames):
-                    etype = "sub_thud" if beat in (0, 4) else "click_chime"
-                    audio_events.append((t_sec, scale[beat % len(scale)], 0.0, etype, 0.85))
-                    ripples.append([cx, cy, f, laser_col])
+        elif archetype == "tessellation_lock_grid":
+            # Staggered diamond/rounded tiles locking into alignment in a rhythmic wave
+            cols = 6
+            rows = 8
+            tile_s = 68.0
+            pad = 12.0
+            grid_w = cols * (tile_s + pad) - pad
+            grid_h = rows * (tile_s + pad) - pad
+            gx = cx - grid_w * 0.5
+            gy = cy - grid_h * 0.5
+
+            for r in range(rows):
+                for c in range(cols):
+                    wave_phase = math.sin(two_pi_u - (r + c) * 0.35)
+                    prev_wave = math.sin(2.0 * math.pi * (((f - 1) % total_frames) / float(total_frames)) - (r + c) * 0.35)
+                    if prev_wave < 0.90 <= wave_phase and (r + c) % 4 == 0:
+                        pan = (c / float(max(1, cols - 1))) * 2.0 - 1.0
+                        audio_events.append((t_sec, scale[(r + c) % n_scale], pan, audio_style, 0.68))
+
+                    scale_f = 0.72 + 0.28 * (0.5 + 0.5 * wave_phase)
+                    sz = tile_s * scale_f
+                    tx = gx + c * (tile_s + pad) + (tile_s - sz) * 0.5
+                    ty = gy + r * (tile_s + pad) + (tile_s - sz) * 0.5
+                    col = accents[(r * cols + c) % n_acc]
+                    draw.rounded_rectangle([tx, ty, tx + sz, ty + sz], radius=clamp_int(12 * scale_f, 6, 16), fill=rgba(col, 230))
+
+        elif archetype == "vortex_spiral_flow":
+            # Logarithmic spiral arms with glowing beads traveling inward/outward seamlessly
+            n_arms = 3
+            pts_per_arm = 44
+            for arm in range(n_arms):
+                col = accents[arm % n_acc]
+                arm_offset = arm * (2.0 * math.pi / n_arms)
+                for p in range(pts_per_arm):
+                    frac = p / float(pts_per_arm)
+                    r = 28.0 + frac * 310.0
+                    theta = frac * 7.5 + arm_offset - two_pi_u * 2.0
+                    px = cx + r * math.cos(theta)
+                    py = cy + r * math.sin(theta)
+                    dot_r = 4.0 + frac * 9.0
+                    draw.ellipse([px - dot_r, py - dot_r, px + dot_r, py + dot_r], fill=rgba(col, clamp_int(70 + frac * 175, 70, 245)))
+
+            if f % 12 == 0:
+                audio_events.append((t_sec, scale[(f // 12) % n_scale], math.cos(two_pi_u), audio_style, 0.7))
+
+        elif archetype == "spring_wave_lattice":
+            # Coupled spring-connected nodes rippling vertically across horizontal strands
+            n_strands = 7
+            n_nodes = 11
+            span_w = 560.0
+            x_start = cx - span_w * 0.5
+            y_start = cy - 280.0
+            y_step = 93.0
+
+            for s in range(n_strands):
+                col = accents[s % n_acc]
+                sy = y_start + s * y_step
+                nodes = []
+                for n in range(n_nodes):
+                    nx = x_start + n * (span_w / float(n_nodes - 1))
+                    disp = math.sin(two_pi_u * 2.0 + s * 0.65 - n * 0.48) * 34.0
+                    nodes.append((nx, sy + disp))
+
+                for n in range(n_nodes - 1):
+                    draw.line([nodes[n], nodes[n + 1]], fill=rgba(col, 145), width=3)
+                for n, (nx, ny) in enumerate(nodes):
+                    draw.ellipse([nx - 7, ny - 7, nx + 7, ny + 7], fill=rgba(col, 240))
+
+            if f % 10 == 0:
+                audio_events.append((t_sec, scale[(f // 10) % n_scale], math.sin(two_pi_u * 2.0), audio_style, 0.68))
+
+        elif archetype == "swarm_attractor_field":
+            # Harmonic Lissajous / orbital particle swarm converging and expanding cleanly
+            n_particles = 48
+            for idx in range(n_particles):
+                base_ang = (idx / float(n_particles)) * 2.0 * math.pi
+                breath = 0.62 + 0.38 * math.sin(two_pi_u + idx * 0.25)
+                rad = (95.0 + (idx % 7) * 42.0) * breath
+                ang = base_ang + two_pi_u * (1.0 if idx % 2 == 0 else -1.0)
+                px = cx + rad * math.cos(ang)
+                py = cy + rad * math.sin(ang) * 1.15
+                col = accents[idx % n_acc]
+                r_dot = 6.0 + (idx % 4) * 3.0
+                draw.ellipse([px - r_dot, py - r_dot, px + r_dot, py + r_dot], fill=rgba(col, 225))
+
+            if f % 15 == 0:
+                audio_events.append((t_sec, scale[(f // 15) % n_scale], 0.0, audio_style, 0.7))
+                ripples.append([cx, cy, f, accents[0]])
 
         else:
-            # Default: concentric_rings (5 nested harmonic rings with notch-passing glowing beads)
-            n_rings = 5
-            base_r = 85
-            step_r = 52
-            speeds = [1.0, -2.0, 3.0, -4.0, 5.0]
-            for idx in range(n_rings):
-                rad = base_r + idx * step_r
-                rcol = accents[idx % len(accents)]
-                ang_deg = (speeds[idx] * 360.0 * u) % 360.0
-                # Draw ring with a clean 36-degree aperture notch
-                draw.arc(
-                    [cx - rad, cy - rad, cx + rad, cy + rad],
-                    start=ang_deg + 18,
-                    end=ang_deg + 342,
-                    fill=rcol + (75,),
-                    width=16,
-                )
-                draw.arc(
-                    [cx - rad, cy - rad, cx + rad, cy + rad],
-                    start=ang_deg + 18,
-                    end=ang_deg + 342,
-                    fill=rcol + (245,),
-                    width=6,
-                )
+            # kaleidoscope_geometry: N-fold rotational symmetry with expanding geometric petals
+            folds = 8
+            n_layers = 5
+            for layer in range(n_layers):
+                col = accents[layer % n_acc]
+                rad = 55.0 + layer * 56.0 + math.sin(two_pi_u + layer * 0.8) * 18.0
+                for k in range(folds):
+                    ang = (k / float(folds)) * 2.0 * math.pi + two_pi_u * (0.5 if layer % 2 == 0 else -0.5)
+                    px = cx + rad * math.cos(ang)
+                    py = cy + rad * math.sin(ang)
+                    draw.line([(cx, cy), (px, py)], fill=rgba(col, 65), width=2)
+                    _draw_glow_orb(draw, px, py, 11.0 + layer * 1.5, col, is_dark=is_dark)
 
-            # Two symmetric counter-weaving glowing mercury/neon beads
-            for b_idx, sign in enumerate((1.0, -1.0)):
-                radial_wave = 0.5 - 0.5 * math.cos(2.0 * math.pi * u)
-                orb_r = 35 + radial_wave * (base_r + (n_rings - 1) * step_r + 25)
-                theta = sign * (4.0 * math.pi * u + b_idx * math.pi)
-                ox = cx + orb_r * math.cos(theta)
-                oy = cy + orb_r * math.sin(theta)
-                bcol = accents[b_idx % len(accents)]
-                trail_history.append((b_idx, f, ox, oy, bcol))
+            if f % 12 == 0:
+                audio_events.append((t_sec, scale[(f // 12) % n_scale], math.cos(two_pi_u * 2.0), audio_style, 0.72))
 
-                # Trigger harmonic chime whenever bead crosses a ring radius
-                for r_idx in range(n_rings):
-                    ring_rad = base_r + r_idx * step_r
-                    if abs(orb_r - ring_rad) < 2.2 and f % 4 == 0:
-                        pan = max(-1.0, min(1.0, (ox - cx) / 280.0))
-                        audio_events.append((t_sec, scale[r_idx % len(scale)], pan, "crystal_bell", 0.75))
-                        ripples.append([ox, oy, f, bcol])
-
-            trail_history = [item for item in trail_history if f - item[1] <= 18]
-            for _, bf, tx, ty, tcol in trail_history:
-                age = (f - bf) / 18.0
-                r = int(15 * (1.0 - age * 0.65))
-                draw.ellipse([tx - r, ty - r, tx + r, ty + r], fill=tcol + (int(175 * (1.0 - age)),))
-
-            for b_idx, sign in enumerate((1.0, -1.0)):
-                radial_wave = 0.5 - 0.5 * math.cos(2.0 * math.pi * u)
-                orb_r = 35 + radial_wave * (base_r + (n_rings - 1) * step_r + 25)
-                theta = sign * (4.0 * math.pi * u + b_idx * math.pi)
-                ox = cx + orb_r * math.cos(theta)
-                oy = cy + orb_r * math.sin(theta)
-                draw.ellipse([ox - 16, oy - 16, ox + 16, oy + 16], fill=(245, 250, 255, 255))
-
-        # Render expanding impact shockwave ripples
+        # Shockwave impact rings
         next_ripples = []
         for rx, ry, bf, rcol in ripples:
-            age = (f - bf) / 18.0
-            if age <= 1.0:
-                rr = int(14 + age * 58)
-                ralpha = int(185 * (1.0 - age))
-                draw.ellipse([rx - rr, ry - rr, rx + rr, ry + rr], outline=rcol + (ralpha,), width=3)
+            age = (f - bf) / 16.0
+            if 0.0 <= age <= 1.0:
+                rr = 12.0 + age * 64.0
+                ralpha = clamp_int(180 * (1.0 - age), 0, 255)
+                draw.ellipse([rx - rr, ry - rr, rx + rr, ry + rr], outline=rgba(rcol, ralpha), width=3)
                 next_ripples.append([rx, ry, bf, rcol])
         ripples = next_ripples
 
-        # Subtle seamless loop pulse ring in final 0.8s
-        if u > 0.92:
-            lu = (u - 0.92) / 0.08
-            lrad = int(40 + lu * 340)
-            lalpha = int(110 * (1.0 - lu))
-            draw.ellipse([cx - lrad, cy - lrad, cx + lrad, cy + lrad], outline=accents[0] + (lalpha,), width=3)
+        # Subtle loop-seam pulse near end of cycle
+        if u >= 0.93:
+            lu = clamp01((u - 0.93) / 0.07)
+            lrad = 36.0 + lu * 340.0
+            lalpha = clamp_int(115 * (1.0 - lu), 0, 255)
+            draw.ellipse([cx - lrad, cy - lrad, cx + lrad, cy + lrad], outline=rgba(accents[0], lalpha), width=3)
 
-        draw_hook_overlays(img, cfg["hook_text"], cfg["bottom_tag"], is_dark=is_dark)
-        ffmpeg_stdin.write(np.asarray(img.convert("RGB"), dtype=np.uint8).tobytes())
+        draw_hook_overlays(img, spec["hook_text"], spec["bottom_tag"], is_dark=is_dark)
+        frame_bytes = np.asarray(img.convert("RGB"), dtype=np.uint8).tobytes()
+        ffmpeg_stdin.write(frame_bytes)
 
     return audio_events
 
 
 def synthesize_audio(audio_events, duration_sec, wav_path):
-    """Synthesizes stereo 44.1kHz marimba/crystal chimes, tactile ASMR clicks, sub-bass thuds, and reverb."""
-    total_samples = int(duration_sec * SAMPLE_RATE)
+    """Synthesizes stereo 44.1kHz harmonic chimes, ASMR clicks, or sub-bass pulses with loop-safe fades."""
+    total_samples = max(1, int(safe_float(duration_sec, 16.0) * SAMPLE_RATE))
     left = np.zeros(total_samples, dtype=np.float32)
     right = np.zeros(total_samples, dtype=np.float32)
 
-    # Guarantee at least a gentle rhythmic pulse even if few collision events fired
-    if len(audio_events) < 6:
+    events = list(audio_events or [])
+    if len(events) < 6:
         scale = SCALES["c_major_pent"]
-        for i in range(int(duration_sec * 2)):
-            audio_events.append((i * 0.5, scale[i % len(scale)], math.sin(i) * 0.5, "crystal_bell", 0.65))
+        steps = max(6, int(duration_sec * 2))
+        for i in range(steps):
+            events.append((i * 0.5, scale[i % len(scale)], math.sin(i) * 0.5, "harmonic_chime", 0.65))
 
-    rng = np.random.default_rng(42)
+    rng = np.random.default_rng(108)
 
-    for t_sec, freq, pan, etype, intensity in audio_events:
+    for ev in events:
+        t_sec = max(0.0, safe_float(ev[0], 0.0))
+        freq = max(36.0, min(4000.0, safe_float(ev[1], 523.25)))
+        pan = max(-1.0, min(1.0, safe_float(ev[2], 0.0)))
+        etype = str(ev[3] or "harmonic_chime")
+        intensity = clamp01(safe_float(ev[4], 0.7))
+
         start = int(t_sec * SAMPLE_RATE)
         if start >= total_samples:
             continue
-
-        note_len = min(int(0.65 * SAMPLE_RATE), total_samples - start)
-        if note_len <= 10:
+        note_len = min(int(0.55 * SAMPLE_RATE), total_samples - start)
+        if note_len <= 8:
             continue
-        t = np.arange(note_len, dtype=np.float32) / SAMPLE_RATE
 
-        if etype == "sub_thud":
-            env = np.exp(-t * 9.0) * (1.0 - np.exp(-t * 400.0))
-            sweep_f = 95.0 * np.exp(-t * 14.0) + 42.0
-            sig = np.sin(2.0 * np.pi * sweep_f * t) * env * 0.85
-        elif etype == "click_chime":
-            click = rng.normal(0, 1, note_len).astype(np.float32) * np.exp(-t * 180.0) * 0.55
-            tone = (np.sin(2.0 * np.pi * freq * t) + 0.35 * np.sin(4.0 * np.pi * freq * t)) * np.exp(-t * 11.0)
-            sig = (click + tone * 0.65) * (1.0 - np.exp(-t * 900.0))
+        t = np.arange(note_len, dtype=np.float32) / float(SAMPLE_RATE)
+
+        if etype == "bass_pulse":
+            env = np.exp(-t * 8.5) * (1.0 - np.exp(-t * 450.0))
+            f_inst = 92.0 * np.exp(-t * 13.0) + max(42.0, freq * 0.12)
+            sig = np.sin(2.0 * np.pi * f_inst * t) * env * 0.9
+        elif etype == "tactile_asmr":
+            snap = rng.normal(0.0, 1.0, note_len).astype(np.float32) * np.exp(-t * 175.0) * 0.55
+            bell = (np.sin(2.0 * np.pi * freq * t) + 0.3 * np.sin(2.0 * np.pi * freq * 2.0 * t)) * np.exp(-t * 12.0)
+            sig = (snap + bell * 0.6) * (1.0 - np.exp(-t * 950.0))
         else:
-            # Warm marimba / crystal bell harmonic voice
-            env = np.exp(-t * 7.5) * (1.0 - np.exp(-t * 600.0))
+            env = np.exp(-t * 7.5) * (1.0 - np.exp(-t * 650.0))
             sig = (
                 np.sin(2.0 * np.pi * freq * t)
-                + 0.42 * np.sin(2.0 * np.pi * (freq * 2.0) * t) * np.exp(-t * 12.0)
-                + 0.18 * np.sin(2.0 * np.pi * (freq * 3.0) * t) * np.exp(-t * 20.0)
+                + 0.4 * np.sin(2.0 * np.pi * (freq * 2.0) * t) * np.exp(-t * 12.0)
+                + 0.16 * np.sin(2.0 * np.pi * (freq * 3.0) * t) * np.exp(-t * 18.0)
             ) * env
 
-        sig = sig * float(intensity) * 0.36
-        pan = max(-1.0, min(1.0, float(pan)))
+        sig = sig * intensity * 0.34
         gain_l = math.sqrt(0.5 * (1.0 - pan))
         gain_r = math.sqrt(0.5 * (1.0 + pan))
-
         left[start : start + note_len] += sig * gain_l
         right[start : start + note_len] += sig * gain_r
 
-    # Stereo ping-pong reverb tail
-    d1 = int(0.145 * SAMPLE_RATE)
-    d2 = int(0.235 * SAMPLE_RATE)
-    if total_samples > d2:
-        left[d1:] += right[:-d1] * 0.28
-        right[d1:] += left[:-d1] * 0.28
-        left[d2:] += left[:-d2] * 0.16
-        right[d2:] += right[:-d2] * 0.16
+    # Stereo echo tail
+    delay_s = int(0.15 * SAMPLE_RATE)
+    if total_samples > delay_s + 16:
+        left[delay_s:] += right[:-delay_s] * 0.24
+        right[delay_s:] += left[:-delay_s] * 0.24
 
-    # Smooth fade-in/fade-out on loop boundary to prevent any click
-    fade = min(int(0.03 * SAMPLE_RATE), total_samples // 4)
+    # Smooth boundary fade so loop wrap is click-free
+    fade = min(int(0.025 * SAMPLE_RATE), max(1, total_samples // 5))
     ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
     left[:fade] *= ramp
     right[:fade] *= ramp
@@ -632,7 +774,7 @@ def notify_brain_callback(worker_url, callback_secret, payload):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Pravaah Procedural 9:16 Video Generator & Google Drive Uploader")
+    parser = argparse.ArgumentParser(description="Pravaah Multi-Style 9:16 Video Generator & Google Drive Uploader")
     parser.add_argument("--channel-pair", default=os.getenv("INPUT_CHANNEL_PAIR", "pair1"))
     parser.add_argument("--prompt-id", default=os.getenv("INPUT_PROMPT_ID", ""))
     parser.add_argument("--note", default=os.getenv("INPUT_NOTE", ""))
@@ -641,7 +783,7 @@ def main():
     worker_url = clean_url(env_clean("PRAVAAH_WORKER_URL"))
     callback_secret = env_clean("PRAVAAH_CALLBACK_SECRET")
     if not worker_url:
-        raise RuntimeError("PRAVAAH_WORKER_URL is required to pull queued prompts from Brain.")
+        raise RuntimeError("PRAVAAH_WORKER_URL is required to fetch queued prompts from Brain.")
 
     state = fetch_brain_state(worker_url)
     queue = (state.get("prompt_queues") or {}).get(args.channel_pair) or []
@@ -663,13 +805,13 @@ def main():
     if not target_prompt:
         raise RuntimeError(f"No prompt found in prompt_queues['{args.channel_pair}']. Run trend-analyzer.yml first.")
 
-    prompt_id = target_prompt.get("prompt_id") or f"loop-{int(datetime.now(timezone.utc).timestamp())}"
-    concept_title = target_prompt.get("concept_title") or prompt_id
+    prompt_id = re.sub(r"[^a-zA-Z0-9_-]", "-", str(target_prompt.get("prompt_id") or "loop")).strip("-") or "loop"
+    concept_title = str(target_prompt.get("concept_title") or prompt_id)
     print(f"[VideoGen] Pair={args.channel_pair} | Prompt='{prompt_id}' ({concept_title})", flush=True)
 
-    cfg = select_engine_config(target_prompt)
+    spec = parse_prompt_spec(target_prompt)
     print(
-        f"[VideoGen] Archetype={cfg['archetype']} | Duration={cfg['duration_sec']}s | Scale={cfg['scale_key']}",
+        f"[VideoGen] Archetype={spec['archetype']} | Dark={spec['is_dark']} | Duration={spec['duration_sec']}s | Audio={spec['audio_style']}/{spec['scale_key']}",
         flush=True,
     )
 
@@ -677,7 +819,6 @@ def main():
     wav_path = "loop_audio.wav"
     final_video_path = f"{prompt_id}.mp4"
 
-    # Pipe raw 720x1280 RGB frames straight into ffmpeg
     ffmpeg_video_cmd = [
         "ffmpeg",
         "-y",
@@ -695,16 +836,21 @@ def main():
         raw_video_path,
     ]
     proc = subprocess.Popen(ffmpeg_video_cmd, stdin=subprocess.PIPE)
-    audio_events = render_frames_and_events(cfg, proc.stdin)
-    proc.stdin.close()
+    try:
+        audio_events = render_frames_and_events(spec, proc.stdin)
+    finally:
+        if proc.stdin:
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
     ret = proc.wait()
     if ret != 0:
         raise RuntimeError(f"FFmpeg raw video encoding failed with exit code {ret}")
 
-    print(f"[VideoGen] Rendered {cfg['duration_sec'] * FPS} frames; synthesizing {len(audio_events)} audio cues...", flush=True)
-    synthesize_audio(audio_events, cfg["duration_sec"], wav_path)
+    print(f"[VideoGen] Rendered {spec['duration_sec'] * FPS} frames; synthesizing {len(audio_events)} audio events...", flush=True)
+    synthesize_audio(audio_events, spec["duration_sec"], wav_path)
 
-    # Mux video + stereo AAC audio with +faststart for mobile streaming
     mux_cmd = [
         "ffmpeg",
         "-y",
@@ -721,9 +867,9 @@ def main():
 
     ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
     drive_filename = f"{args.channel_pair}_{prompt_id}_{ts_tag}.mp4"
-    caption = target_prompt.get("caption", "")
-    hashtags = target_prompt.get("hashtags") or []
-    desc = f"{concept_title}\n\n{caption}\n{' '.join(hashtags)}"
+    caption = str(target_prompt.get("caption") or "")
+    hashtags = target_prompt.get("hashtags") if isinstance(target_prompt.get("hashtags"), list) else []
+    desc = f"{concept_title}\n\n{caption}\n{' '.join(str(h) for h in hashtags)}".strip()
 
     print(f"[VideoGen] Uploading '{drive_filename}' to Google Drive Store Room...", flush=True)
     drive_info = upload_video_to_drive(
@@ -738,8 +884,8 @@ def main():
         "video_id": f"vid-{prompt_id}-{ts_tag}",
         "prompt_id": prompt_id,
         "concept_title": concept_title,
-        "archetype": cfg["archetype"],
-        "duration_sec": cfg["duration_sec"],
+        "archetype": spec["archetype"],
+        "duration_sec": spec["duration_sec"],
         "resolution": f"{WIDTH}x{HEIGHT}",
         "drive_file_id": drive_info["drive_file_id"],
         "drive_file_name": drive_info["drive_file_name"],
