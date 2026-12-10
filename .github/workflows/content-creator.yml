@@ -22,6 +22,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: pravaah-content-creator-${{ inputs.channel_pair || 'pair1' }}
+  cancel-in-progress: false
+
 jobs:
   render-and-store:
     runs-on: ubuntu-latest
@@ -30,13 +34,44 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Install dependencies
-        run: pip install --quiet numpy pillow requests cryptography
+      - name: Install FFmpeg and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          ffmpeg -version | head -n 1
+
+      - name: Install Python dependencies
+        run: pip install --quiet --upgrade pip && pip install --quiet numpy pillow requests cryptography
+
+      - name: Preflight environment check
+        env:
+          PRAVAAH_WORKER_URL: ${{ secrets.PRAVAAH_WORKER_URL }}
+          GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python - <<'EOF'
+          import os, sys
+
+          missing = []
+          if not (os.getenv("PRAVAAH_WORKER_URL") or "").strip():
+              missing.append("PRAVAAH_WORKER_URL")
+          has_drive = bool(
+              (os.getenv("GDRIVE_TOKEN_JSON") or "").strip()
+              or (os.getenv("GDRIVE_SERVICE_ACCOUNT_JSON") or "").strip()
+          )
+          if not has_drive:
+              missing.append("GDRIVE_TOKEN_JSON or GDRIVE_SERVICE_ACCOUNT_JSON")
+
+          if missing:
+              print("[Preflight] Missing required secrets:", ", ".join(missing), file=sys.stderr)
+              sys.exit(1)
+          print("[Preflight] Required secrets present.")
+          EOF
 
       - name: Render 720p Loop & Upload to Google Drive
         env:
@@ -55,11 +90,18 @@ jobs:
             --prompt-id "$INPUT_PROMPT_ID" \
             --note "$INPUT_NOTE"
 
-      - name: Upload Rendered Video Artifact
+      - name: Verify rendered output files
+        run: |
+          ls -lh *.mp4 video_generation_output.json
+          test -s video_generation_output.json
+
+      - name: Upload rendered video and metadata artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rendered-loop-${{ inputs.channel_pair }}-${{ github.run_number }}
+          name: rendered-loop-${{ inputs.channel_pair || 'pair1' }}-${{ github.run_number }}
           path: |
             *.mp4
             video_generation_output.json
           retention-days: 7
+          if-no-files-found: ignore
