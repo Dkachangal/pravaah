@@ -22,7 +22,10 @@ import requests
 from scripts.gemini_engine import GeminiEngine, rotated, redact
 
 USER_AGENT = "Mozilla/5.0 (compatible; PravaahTrendAnalyzer/1.0)"
-
+try:
+    from scripts.gemini_engine import GeminiEngine, rotated, redact
+except ModuleNotFoundError:
+    from gemini_engine import GeminiEngine, rotated, redact
 
 def env_clean(name, default=""):
     return os.getenv(name, default).strip().strip('"').strip("'")

@@ -57,7 +57,7 @@ jobs:
           INPUT_INSTRUCTIONS: ${{ inputs.instructions }}
           INPUT_COUNT: ${{ inputs.count }}
         run: |
-          python scripts/trend_analyzer.py \
+          python -m scripts.trend_analyzer \
             --channel-pair "$INPUT_CHANNEL_PAIR" \
             --niche "$INPUT_NICHE" \
             --instructions "$INPUT_INSTRUCTIONS" \
