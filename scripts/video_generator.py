@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Pravaah Hand #2: Dynamic Multi-Style 9:16 (720x1280) Viral Loop & Audio Generator
-- Adapts dynamically to ANY prompt from Cloudflare Brain (/state) with zero hardcoded topics
-- Supports 10 distinct visual motion archetypes + 3D perspective/lighting/trails + dynamic audio synthesis
-- Strict real-float & bounds guards so it never hits TypeError/IndexError/ValueError
-- Encodes 720x1280 30fps H.264 + 44.1kHz stereo AAC via FFmpeg, uploads to Google Drive, and hits /callback
+Pravaah Hand #2: Self-Contained Multi-Style 9:16 (720x1280) Viral Loop Generator + Google Drive Uploader
+- Zero local module imports that can fail (Drive uploader + video/audio renderer built into one file)
+- Supports Service Account (auto-discovers shared folder if GDRIVE_FOLDER_ID is unset) & OAuth2 Drive tokens
+- On ANY failure, sends exact failure callback ("Sorry Bitch ! Couldnt Create and Uplaod the video on the drive") to Brain
 """
 import os
 import re
+import sys
 import math
 import json
+import time
 import wave
+import base64
 import argparse
 import subprocess
 from datetime import datetime, timezone
@@ -21,6 +23,15 @@ from PIL import Image, ImageDraw, ImageFont
 import requests
 
 SCHEME = "https:" + "//"
+
+
+def _host(*parts):
+    return SCHEME + ".".join(parts)
+
+
+URL_GOOGLE_API = _host("www", "googleapis", "com")
+URL_GOOGLE_OAUTH = _host("oauth2", "googleapis", "com")
+URL_DRIVE_WEB = _host("drive", "google", "com")
 
 WIDTH = 720
 HEIGHT = 1280
@@ -59,6 +70,236 @@ def env_clean(name, default=""):
     return os.getenv(name, default).strip().strip('"').strip("'")
 
 
+def parse_json_secret(raw):
+    if not raw:
+        return {}
+    for dec in (lambda x: x, lambda x: base64.b64decode(x).decode("utf-8")):
+        try:
+            obj = json.loads(dec(raw))
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            continue
+    return {}
+
+
+# ==============================================================================
+# BUILT-IN GOOGLE DRIVE STORE ROOM UPLOADER
+# ==============================================================================
+def _token_from_oauth():
+    tok = parse_json_secret(env_clean("GDRIVE_TOKEN_JSON") or env_clean("GOOGLE_DRIVE_TOKEN_JSON"))
+    if not tok:
+        return None
+    sec = parse_json_secret(env_clean("GDRIVE_CLIENT_SECRETS_JSON") or env_clean("YT_CLIENT_SECRETS_JSON"))
+    client = sec.get("installed") or sec.get("web") or sec
+    cid = tok.get("client_id") or client.get("client_id")
+    csec = tok.get("client_secret") or client.get("client_secret")
+    rtok = tok.get("refresh_token")
+    if not (cid and csec and rtok):
+        raise RuntimeError("GDRIVE_TOKEN_JSON is missing client_id, client_secret, or refresh_token.")
+
+    r = requests.post(
+        f"{URL_GOOGLE_OAUTH}/token",
+        data={
+            "client_id": cid,
+            "client_secret": csec,
+            "refresh_token": rtok,
+            "grant_type": "refresh_token",
+        },
+        timeout=20,
+    )
+    if r.status_code != 200:
+        raise RuntimeError(f"Drive OAuth refresh failed ({r.status_code}): {r.text[:220]}")
+    return r.json().get("access_token")
+
+
+def _token_from_service_account():
+    sa = parse_json_secret(env_clean("GDRIVE_SERVICE_ACCOUNT_JSON") or env_clean("GOOGLE_SERVICE_ACCOUNT_JSON"))
+    if not sa or sa.get("type") != "service_account":
+        return None
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    now = int(time.time())
+    header = {"alg": "RS256", "typ": "JWT"}
+    claim = {
+        "iss": sa["client_email"],
+        "scope": f"{URL_GOOGLE_API}/auth/drive.file {URL_GOOGLE_API}/auth/drive",
+        "aud": f"{URL_GOOGLE_OAUTH}/token",
+        "iat": now,
+        "exp": now + 3600,
+    }
+
+    def b64url(data):
+        return base64.urlsafe_b64encode(json.dumps(data, separators=(",", ":")).encode()).rstrip(b"=")
+
+    signing_input = b64url(header) + b"." + b64url(claim)
+    private_key = serialization.load_pem_private_key(sa["private_key"].encode("utf-8"), password=None)
+    signature = private_key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
+    jwt_assertion = (signing_input + b"." + base64.urlsafe_b64encode(signature).rstrip(b"=")).decode("utf-8")
+
+    r = requests.post(
+        f"{URL_GOOGLE_OAUTH}/token",
+        data={
+            "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+            "assertion": jwt_assertion,
+        },
+        timeout=20,
+    )
+    if r.status_code != 200:
+        raise RuntimeError(f"Service account token exchange failed ({r.status_code}): {r.text[:220]}")
+    return r.json().get("access_token"), sa.get("client_email", "")
+
+
+def get_drive_auth():
+    oauth_tok = _token_from_oauth()
+    if oauth_tok:
+        return oauth_tok, "oauth", ""
+    sa_res = _token_from_service_account()
+    if sa_res:
+        return sa_res[0], "service_account", sa_res[1]
+    raise RuntimeError("No Google Drive credentials found (set GDRIVE_SERVICE_ACCOUNT_JSON or GDRIVE_TOKEN_JSON).")
+
+
+def _find_shared_root_folder(token):
+    """For Service Accounts without GDRIVE_FOLDER_ID, locates any folder explicitly shared with the SA."""
+    headers = {"Authorization": f"Bearer {token}"}
+    r = requests.get(
+        f"{URL_GOOGLE_API}/drive/v3/files",
+        headers=headers,
+        params={
+            "q": "mimeType = 'application/vnd.google-apps.folder' and trashed = false and sharedWithMe = true",
+            "fields": "files(id,name)",
+            "pageSize": 10,
+            "includeItemsFromAllDrives": "true",
+            "supportsAllDrives": "true",
+        },
+        timeout=15,
+    )
+    if r.status_code == 200:
+        files = r.json().get("files") or []
+        for f in files:
+            if "pravaah" in f.get("name", "").lower():
+                return f["id"]
+        if files:
+            return files[0]["id"]
+    return None
+
+
+def _find_or_create_folder(token, folder_name, parent_id=None):
+    headers = {"Authorization": f"Bearer {token}"}
+    q_parts = [
+        f"name = '{folder_name}'",
+        "mimeType = 'application/vnd.google-apps.folder'",
+        "trashed = false",
+    ]
+    if parent_id:
+        q_parts.append(f"'{parent_id}' in parents")
+
+    r = requests.get(
+        f"{URL_GOOGLE_API}/drive/v3/files",
+        headers=headers,
+        params={
+            "q": " and ".join(q_parts),
+            "fields": "files(id,name)",
+            "pageSize": 5,
+            "includeItemsFromAllDrives": "true",
+            "supportsAllDrives": "true",
+        },
+        timeout=15,
+    )
+    if r.status_code == 200:
+        files = r.json().get("files") or []
+        if files:
+            return files[0]["id"]
+
+    meta = {"name": folder_name, "mimeType": "application/vnd.google-apps.folder"}
+    if parent_id:
+        meta["parents"] = [parent_id]
+    cr = requests.post(
+        f"{URL_GOOGLE_API}/drive/v3/files?supportsAllDrives=true",
+        headers={**headers, "Content-Type": "application/json"},
+        json=meta,
+        timeout=15,
+    )
+    if cr.status_code not in (200, 201):
+        raise RuntimeError(f"Failed to create Drive folder '{folder_name}': {cr.text[:220]}")
+    return cr.json()["id"]
+
+
+def upload_video_to_drive(file_path, drive_filename, channel_pair="pair1", description=""):
+    token, auth_mode, sa_email = get_drive_auth()
+    base_folder_id = env_clean("GDRIVE_FOLDER_ID")
+
+    if not base_folder_id and auth_mode == "service_account":
+        base_folder_id = _find_shared_root_folder(token)
+        if not base_folder_id:
+            raise RuntimeError(
+                f"Service Account ({sa_email}) has 0 GB personal Drive quota and no shared folder was found. "
+                f"Create a folder in your Google Drive, share it as Editor with {sa_email}, and set GDRIVE_FOLDER_ID (or just share it)."
+            )
+
+    if not base_folder_id:
+        base_folder_id = _find_or_create_folder(token, "Pravaah_StoreRoom")
+
+    pair_folder_id = _find_or_create_folder(token, channel_pair, parent_id=base_folder_id)
+
+    metadata = {
+        "name": drive_filename,
+        "parents": [pair_folder_id],
+        "description": description[:1000],
+    }
+
+    boundary = "pravaah_multipart_boundary_720p"
+    with open(file_path, "rb") as f:
+        video_bytes = f.read()
+
+    body = (
+        f"--{boundary}\r\n"
+        "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+        f"{json.dumps(metadata)}\r\n"
+        f"--{boundary}\r\n"
+        "Content-Type: video/mp4\r\n\r\n"
+    ).encode("utf-8") + video_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+    r = requests.post(
+        f"{URL_GOOGLE_API}/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,size,webViewLink,webContentLink",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": f"multipart/related; boundary={boundary}",
+        },
+        data=body,
+        timeout=120,
+    )
+    if r.status_code not in (200, 201):
+        raise RuntimeError(f"Drive upload failed ({r.status_code}): {r.text[:300]}")
+
+    info = r.json()
+    file_id = info["id"]
+
+    try:
+        requests.post(
+            f"{URL_GOOGLE_API}/drive/v3/files/{file_id}/permissions?supportsAllDrives=true",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={"role": "reader", "type": "anyone"},
+            timeout=15,
+        )
+    except Exception:
+        pass
+
+    return {
+        "drive_file_id": file_id,
+        "drive_file_name": info.get("name", drive_filename),
+        "folder_id": pair_folder_id,
+        "size_bytes": int(info.get("size", len(video_bytes)) or len(video_bytes)),
+        "web_view_link": info.get("webViewLink") or f"{URL_DRIVE_WEB}/file/d/{file_id}/view",
+        "download_url": f"{URL_GOOGLE_API}/drive/v3/files/{file_id}?alt=media",
+    }
+
+
+# ==============================================================================
+# SAFE MATH, COLOR & MULTI-ARCHETYPE 9:16 PROCEDURAL RENDERER
+# ==============================================================================
 def safe_float(val, default=0.0):
     try:
         x = float(val)
@@ -68,7 +309,6 @@ def safe_float(val, default=0.0):
 
 
 def safe_pow(base, exp):
-    """Guarantees a real non-negative float without ever returning a complex number."""
     b = max(0.0, safe_float(base, 0.0))
     e = safe_float(exp, 1.0)
     if b == 0.0:
@@ -93,11 +333,12 @@ def clamp_int(x, lo, hi):
 
 
 def rgba(rgb, alpha=255):
-    r = clamp_int(rgb[0], 0, 255)
-    g = clamp_int(rgb[1], 0, 255)
-    b = clamp_int(rgb[2], 0, 255)
-    a = clamp_int(alpha, 0, 255)
-    return (r, g, b, a)
+    return (
+        clamp_int(rgb[0], 0, 255),
+        clamp_int(rgb[1], 0, 255),
+        clamp_int(rgb[2], 0, 255),
+        clamp_int(alpha, 0, 255),
+    )
 
 
 def hex_to_rgb(h, fallback=(56, 189, 248)):
@@ -196,7 +437,6 @@ def _seed_from_id(text):
 
 
 def parse_prompt_spec(prompt_obj):
-    """Extracts dynamic visual, motion, color, timing, and audio parameters from any prompt JSON."""
     obj = prompt_obj if isinstance(prompt_obj, dict) else {}
     vis = obj.get("visual_spec") if isinstance(obj.get("visual_spec"), dict) else {}
     aud = obj.get("audio_spec") if isinstance(obj.get("audio_spec"), dict) else {}
@@ -215,17 +455,16 @@ def parse_prompt_spec(prompt_obj):
         str(aud.get("sync_rule") or ""),
     ]).lower()
 
-    # Keyword scoring across 10 genuinely distinct visual architectures
     scores = {k: 0 for k in ARCHETYPES}
     keyword_map = {
-        "perspective_tunnel": ("tunnel", "portal", "depth", "corridor", "perspective", "warp", "zoom", "infinity", "hypercube", "horizon"),
+        "perspective_tunnel": ("tunnel", "portal", "depth", "corridor", "perspective", "warp", "zoom", "infinity", "hypercube"),
         "harmonic_wave_bars": ("bar", "wave", "ripple", "spectrum", "equalizer", "piano", "marimba", "chime", "column", "acoustic"),
-        "orbit_pendulum_system": ("pendulum", "orbit", "gyro", "gimbal", "ring", "clockwork", "gear", "cog", "planet", "satellite"),
+        "orbit_pendulum_system": ("pendulum", "orbit", "gyro", "gimbal", "ring", "clockwork", "gear", "cog", "planet", "concentric"),
         "baffle_pinball_cascade": ("plinko", "peg", "pinball", "baffle", "bounce", "drop", "marble", "ball", "chute", "funnel"),
         "slice_recombine_matrix": ("slice", "cut", "blade", "laser", "wire", "split", "divide", "merge", "recombine", "gelatin", "cube"),
         "tessellation_lock_grid": ("hexagon", "tile", "grid", "tessellat", "lock", "seal", "piston", "press", "mosaic", "brick"),
-        "vortex_spiral_flow": ("vortex", "spiral", "helix", "swirl", "whirlpool", "tornado", "concentric", "coil"),
-        "spring_wave_lattice": ("spring", "cloth", "mesh", "lattice", "string", "rope", "pendulum wave", "oscillat", "elastic"),
+        "vortex_spiral_flow": ("vortex", "spiral", "helix", "swirl", "whirlpool", "tornado", "coil"),
+        "spring_wave_lattice": ("spring", "cloth", "mesh", "lattice", "string", "rope", "oscillat", "elastic"),
         "swarm_attractor_field": ("swarm", "particle", "flock", "attractor", "magnetic", "field", "nebula", "spark", "dot"),
         "kaleidoscope_geometry": ("kaleidoscope", "mandala", "symmetry", "prism", "star", "polygon", "crystal", "fractal"),
     }
@@ -241,10 +480,8 @@ def parse_prompt_spec(prompt_obj):
     else:
         archetype = ARCHETYPES[seed % len(ARCHETYPES)]
 
-    # Color palette extraction
     raw_pal = vis.get("color_palette") if isinstance(vis.get("color_palette"), list) else []
     parsed_colors = [hex_to_rgb(c) for c in raw_pal if isinstance(c, str) and c.strip()]
-
     bright_colors = [c for c in parsed_colors if (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) >= 105]
     dark_colors = [c for c in parsed_colors if (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) < 105]
 
@@ -254,7 +491,7 @@ def parse_prompt_spec(prompt_obj):
     elif "dark" in bg_hint or "obsidian" in bg_hint or "void" in bg_hint or "black" in bg_hint or "neon" in bg_hint:
         is_dark = True
     else:
-        is_dark = (seed % 3) != 0  # ~67% dark/neon/rich, ~33% bright/pastel variety
+        is_dark = (seed % 3) != 0
 
     fallback_palettes = [
         [(56, 189, 248), (168, 85, 247), (244, 63, 94), (52, 211, 153)],
@@ -278,7 +515,6 @@ def parse_prompt_spec(prompt_obj):
         bg_top = light_tops[seed % len(light_tops)]
         bg_bot = light_bots[seed % len(light_bots)]
 
-    # Scale & audio mode selection
     if "eb" in blob or "e-flat" in blob:
         scale_key = "eb_major_pent"
     elif "g-minor" in blob or "g minor" in blob:
@@ -334,7 +570,6 @@ def _draw_glow_orb(draw, x, y, r, col, is_dark=True):
 
 
 def render_frames_and_events(spec, ffmpeg_stdin):
-    """Renders 720x1280 30fps loop frames and emits synchronized audio events."""
     archetype = spec["archetype"]
     duration = spec["duration_sec"]
     total_frames = max(30, duration * FPS)
@@ -361,7 +596,7 @@ def render_frames_and_events(spec, ffmpeg_stdin):
     cy = float(HEIGHT) * 0.48
 
     for f in range(total_frames):
-        u = clamp01(f / float(total_frames))  # exact periodic phase in [0, 1)
+        u = clamp01(f / float(total_frames))
         t_sec = f / float(FPS)
         two_pi_u = 2.0 * math.pi * u
 
@@ -369,14 +604,12 @@ def render_frames_and_events(spec, ffmpeg_stdin):
         draw = ImageDraw.Draw(img, "RGBA")
 
         if archetype == "perspective_tunnel":
-            # 3D perspective nested frames/polygons zooming seamlessly into the viewer
             n_rings = 14
             for k in range(n_rings):
-                depth = ((k / float(n_rings)) + u) % 1.0  # 0 (far) -> 1 (near)
+                depth = ((k / float(n_rings)) + u) % 1.0
                 prev_depth = ((k / float(n_rings)) + ((f - 1) % total_frames) / float(total_frames)) % 1.0
                 if prev_depth > depth + 0.5:
-                    note = scale[k % n_scale]
-                    audio_events.append((t_sec, note, 0.0, audio_style, 0.72))
+                    audio_events.append((t_sec, scale[k % n_scale], 0.0, audio_style, 0.72))
                     ripples.append([cx, cy, f, accents[k % n_acc]])
 
                 persp = safe_pow(depth, 1.85)
@@ -393,7 +626,6 @@ def render_frames_and_events(spec, ffmpeg_stdin):
                 draw.rounded_rectangle([x0, y0, x1, y1], radius=clamp_int(14 + persp * 45, 14, 65), outline=rgba(col, alpha), width=w_line)
 
         elif archetype == "harmonic_wave_bars":
-            # Sculpted vertical columns oscillating in a standing/traveling wave with floor mirror
             horizon_y = 820.0 if not is_dark else 860.0
             n_bars = 15
             bar_w = 30.0
@@ -422,14 +654,12 @@ def render_frames_and_events(spec, ffmpeg_stdin):
                 y_bot = horizon_y - 8.0
                 y_top = y_bot - h_bar
 
-                # Reflection below horizon
                 ref_h = min(HEIGHT - horizon_y - 20.0, h_bar * 0.65)
                 draw.rounded_rectangle([bx, horizon_y + 8.0, bx + bar_w, horizon_y + 8.0 + ref_h], radius=8, fill=rgba(col, 55))
                 draw.rounded_rectangle([bx, y_top, bx + bar_w, y_bot], radius=9, fill=rgba(col, 240))
                 draw.rounded_rectangle([bx + 3, y_top + 3, bx + bar_w - 3, y_top + 14], radius=5, fill=(255, 255, 255, 190))
 
         elif archetype == "orbit_pendulum_system":
-            # Nested orbital tracks + counter-rotating glowing spheres
             n_orbits = 5
             for idx in range(n_orbits):
                 rad = 78.0 + idx * 54.0
@@ -463,7 +693,6 @@ def render_frames_and_events(spec, ffmpeg_stdin):
                 _draw_glow_orb(draw, cx + rad * math.cos(ang), cy + rad * math.sin(ang), 15, col, is_dark=is_dark)
 
         elif archetype == "baffle_pinball_cascade":
-            # Angled deflector baffles + multi-ball deterministic bounce cascade
             rows = 6
             top_y = 330.0
             dy = 88.0
@@ -515,11 +744,9 @@ def render_frames_and_events(spec, ffmpeg_stdin):
                 _draw_glow_orb(draw, cx + lane_wave * math.cos(frac * math.pi * 0.5), top_y + fall_pos * dy - bounce_arc, 16, accents[bi % n_acc], is_dark=is_dark)
 
         elif archetype == "slice_recombine_matrix":
-            # Smooth periodic separation & snap-together re-fusion of rounded blocks with laser scanlines
             n_cols = 4
             n_rows = 5
             cell = 78.0
-            # Periodic smooth pulse: 0 -> 1 -> 0 over each full loop
             pulse = 0.5 - 0.5 * math.cos(two_pi_u)
             prev_pulse = 0.5 - 0.5 * math.cos(2.0 * math.pi * (((f - 1) % total_frames) / float(total_frames)))
             if prev_pulse < 0.95 <= pulse or (pulse <= 0.05 < prev_pulse):
@@ -541,13 +768,11 @@ def render_frames_and_events(spec, ffmpeg_stdin):
                     draw.rounded_rectangle([bx, by, bx + cell, by + cell], radius=14, fill=rgba(col, 235))
                     draw.rounded_rectangle([bx + 5, by + 5, bx + cell - 5, by + 16], radius=6, fill=(255, 255, 255, 165))
 
-            # Sweeping cutting line across the matrix
             scan_y = y0 - 20.0 + u * (h_all + 40.0)
             laser_col = accents[-1]
             draw.line([(x0 - 30.0, scan_y), (x0 + w_all + 30.0, scan_y)], fill=rgba(laser_col, 220), width=4)
 
         elif archetype == "tessellation_lock_grid":
-            # Staggered diamond/rounded tiles locking into alignment in a rhythmic wave
             cols = 6
             rows = 8
             tile_s = 68.0
@@ -573,7 +798,6 @@ def render_frames_and_events(spec, ffmpeg_stdin):
                     draw.rounded_rectangle([tx, ty, tx + sz, ty + sz], radius=clamp_int(12 * scale_f, 6, 16), fill=rgba(col, 230))
 
         elif archetype == "vortex_spiral_flow":
-            # Logarithmic spiral arms with glowing beads traveling inward/outward seamlessly
             n_arms = 3
             pts_per_arm = 44
             for arm in range(n_arms):
@@ -592,7 +816,6 @@ def render_frames_and_events(spec, ffmpeg_stdin):
                 audio_events.append((t_sec, scale[(f // 12) % n_scale], math.cos(two_pi_u), audio_style, 0.7))
 
         elif archetype == "spring_wave_lattice":
-            # Coupled spring-connected nodes rippling vertically across horizontal strands
             n_strands = 7
             n_nodes = 11
             span_w = 560.0
@@ -618,7 +841,6 @@ def render_frames_and_events(spec, ffmpeg_stdin):
                 audio_events.append((t_sec, scale[(f // 10) % n_scale], math.sin(two_pi_u * 2.0), audio_style, 0.68))
 
         elif archetype == "swarm_attractor_field":
-            # Harmonic Lissajous / orbital particle swarm converging and expanding cleanly
             n_particles = 48
             for idx in range(n_particles):
                 base_ang = (idx / float(n_particles)) * 2.0 * math.pi
@@ -636,7 +858,6 @@ def render_frames_and_events(spec, ffmpeg_stdin):
                 ripples.append([cx, cy, f, accents[0]])
 
         else:
-            # kaleidoscope_geometry: N-fold rotational symmetry with expanding geometric petals
             folds = 8
             n_layers = 5
             for layer in range(n_layers):
@@ -652,7 +873,6 @@ def render_frames_and_events(spec, ffmpeg_stdin):
             if f % 12 == 0:
                 audio_events.append((t_sec, scale[(f // 12) % n_scale], math.cos(two_pi_u * 2.0), audio_style, 0.72))
 
-        # Shockwave impact rings
         next_ripples = []
         for rx, ry, bf, rcol in ripples:
             age = (f - bf) / 16.0
@@ -663,7 +883,6 @@ def render_frames_and_events(spec, ffmpeg_stdin):
                 next_ripples.append([rx, ry, bf, rcol])
         ripples = next_ripples
 
-        # Subtle loop-seam pulse near end of cycle
         if u >= 0.93:
             lu = clamp01((u - 0.93) / 0.07)
             lrad = 36.0 + lu * 340.0
@@ -678,7 +897,6 @@ def render_frames_and_events(spec, ffmpeg_stdin):
 
 
 def synthesize_audio(audio_events, duration_sec, wav_path):
-    """Synthesizes stereo 44.1kHz harmonic chimes, ASMR clicks, or sub-bass pulses with loop-safe fades."""
     total_samples = max(1, int(safe_float(duration_sec, 16.0) * SAMPLE_RATE))
     left = np.zeros(total_samples, dtype=np.float32)
     right = np.zeros(total_samples, dtype=np.float32)
@@ -730,13 +948,11 @@ def synthesize_audio(audio_events, duration_sec, wav_path):
         left[start : start + note_len] += sig * gain_l
         right[start : start + note_len] += sig * gain_r
 
-    # Stereo echo tail
     delay_s = int(0.15 * SAMPLE_RATE)
     if total_samples > delay_s + 16:
         left[delay_s:] += right[:-delay_s] * 0.24
         right[delay_s:] += left[:-delay_s] * 0.24
 
-    # Smooth boundary fade so loop wrap is click-free
     fade = min(int(0.025 * SAMPLE_RATE), max(1, total_samples // 5))
     ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
     left[:fade] *= ramp
@@ -782,135 +998,164 @@ def main():
 
     worker_url = clean_url(env_clean("PRAVAAH_WORKER_URL"))
     callback_secret = env_clean("PRAVAAH_CALLBACK_SECRET")
-    if not worker_url:
-        raise RuntimeError("PRAVAAH_WORKER_URL is required to fetch queued prompts from Brain.")
+    prompt_id = re.sub(r"[^a-zA-Z0-9_-]", "-", str(args.prompt_id or "loop")).strip("-") or "loop"
 
-    state = fetch_brain_state(worker_url)
-    queue = (state.get("prompt_queues") or {}).get(args.channel_pair) or []
-
-    target_prompt = None
-    if args.prompt_id:
-        for item in queue:
-            if isinstance(item, dict) and item.get("prompt_id") == args.prompt_id:
-                target_prompt = item
-                break
-    if target_prompt is None:
-        for item in queue:
-            if isinstance(item, dict) and item.get("status") in ("queued", "rendering"):
-                target_prompt = item
-                break
-    if target_prompt is None and queue:
-        target_prompt = queue[-1]
-
-    if not target_prompt:
-        raise RuntimeError(f"No prompt found in prompt_queues['{args.channel_pair}']. Run trend-analyzer.yml first.")
-
-    prompt_id = re.sub(r"[^a-zA-Z0-9_-]", "-", str(target_prompt.get("prompt_id") or "loop")).strip("-") or "loop"
-    concept_title = str(target_prompt.get("concept_title") or prompt_id)
-    print(f"[VideoGen] Pair={args.channel_pair} | Prompt='{prompt_id}' ({concept_title})", flush=True)
-
-    spec = parse_prompt_spec(target_prompt)
-    print(
-        f"[VideoGen] Archetype={spec['archetype']} | Dark={spec['is_dark']} | Duration={spec['duration_sec']}s | Audio={spec['audio_style']}/{spec['scale_key']}",
-        flush=True,
-    )
-
-    raw_video_path = "raw_loop.mp4"
-    wav_path = "loop_audio.wav"
-    final_video_path = f"{prompt_id}.mp4"
-
-    ffmpeg_video_cmd = [
-        "ffmpeg",
-        "-y",
-        "-f", "rawvideo",
-        "-vcodec", "rawvideo",
-        "-pix_fmt", "rgb24",
-        "-s", f"{WIDTH}x{HEIGHT}",
-        "-r", str(FPS),
-        "-i", "-",
-        "-an",
-        "-c:v", "libx264",
-        "-pix_fmt", "yuv420p",
-        "-crf", "18",
-        "-preset", "medium",
-        raw_video_path,
-    ]
-    proc = subprocess.Popen(ffmpeg_video_cmd, stdin=subprocess.PIPE)
     try:
-        audio_events = render_frames_and_events(spec, proc.stdin)
-    finally:
-        if proc.stdin:
-            try:
-                proc.stdin.close()
-            except Exception:
-                pass
-    ret = proc.wait()
-    if ret != 0:
-        raise RuntimeError(f"FFmpeg raw video encoding failed with exit code {ret}")
+        if not worker_url:
+            raise RuntimeError("PRAVAAH_WORKER_URL is required to fetch queued prompts from Brain.")
 
-    print(f"[VideoGen] Rendered {spec['duration_sec'] * FPS} frames; synthesizing {len(audio_events)} audio events...", flush=True)
-    synthesize_audio(audio_events, spec["duration_sec"], wav_path)
+        state = fetch_brain_state(worker_url)
+        queue = (state.get("prompt_queues") or {}).get(args.channel_pair) or []
 
-    mux_cmd = [
-        "ffmpeg",
-        "-y",
-        "-i", raw_video_path,
-        "-i", wav_path,
-        "-c:v", "copy",
-        "-c:a", "aac",
-        "-b:a", "192k",
-        "-shortest",
-        "-movflags", "+faststart",
-        final_video_path,
-    ]
-    subprocess.run(mux_cmd, check=True)
+        target_prompt = None
+        if args.prompt_id:
+            for item in queue:
+                if isinstance(item, dict) and item.get("prompt_id") == args.prompt_id:
+                    target_prompt = item
+                    break
+        if target_prompt is None:
+            for item in queue:
+                if isinstance(item, dict) and item.get("status") in ("queued", "rendering"):
+                    target_prompt = item
+                    break
+        if target_prompt is None and queue:
+            target_prompt = queue[-1]
 
-    ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
-    drive_filename = f"{args.channel_pair}_{prompt_id}_{ts_tag}.mp4"
-    caption = str(target_prompt.get("caption") or "")
-    hashtags = target_prompt.get("hashtags") if isinstance(target_prompt.get("hashtags"), list) else []
-    desc = f"{concept_title}\n\n{caption}\n{' '.join(str(h) for h in hashtags)}".strip()
+        if not target_prompt:
+            raise RuntimeError(f"No prompt found in prompt_queues['{args.channel_pair}']. Run trend-analyzer.yml first.")
 
-    print(f"[VideoGen] Uploading '{drive_filename}' to Google Drive Store Room...", flush=True)
-    drive_info = upload_video_to_drive(
-        final_video_path,
-        drive_filename=drive_filename,
-        channel_pair=args.channel_pair,
-        description=desc,
-    )
-    print(f"[VideoGen] Uploaded to Drive: {drive_info['web_view_link']}", flush=True)
+        prompt_id = re.sub(r"[^a-zA-Z0-9_-]", "-", str(target_prompt.get("prompt_id") or "loop")).strip("-") or "loop"
+        concept_title = str(target_prompt.get("concept_title") or prompt_id)
+        print(f"[VideoGen] Pair={args.channel_pair} | Prompt='{prompt_id}' ({concept_title})", flush=True)
 
-    video_record = {
-        "video_id": f"vid-{prompt_id}-{ts_tag}",
-        "prompt_id": prompt_id,
-        "concept_title": concept_title,
-        "archetype": spec["archetype"],
-        "duration_sec": spec["duration_sec"],
-        "resolution": f"{WIDTH}x{HEIGHT}",
-        "drive_file_id": drive_info["drive_file_id"],
-        "drive_file_name": drive_info["drive_file_name"],
-        "drive_link": drive_info["web_view_link"],
-        "drive_download_url": drive_info["download_url"],
-        "size_bytes": drive_info["size_bytes"],
-        "caption": caption,
-        "hashtags": hashtags,
-        "status": "ready_in_drive",
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
+        spec = parse_prompt_spec(target_prompt)
+        print(
+            f"[VideoGen] Archetype={spec['archetype']} | Dark={spec['is_dark']} | Duration={spec['duration_sec']}s | Audio={spec['audio_style']}/{spec['scale_key']}",
+            flush=True,
+        )
 
-    with open("video_generation_output.json", "w", encoding="utf-8") as f:
-        json.dump(video_record, f, indent=2, ensure_ascii=False)
+        raw_video_path = "raw_loop.mp4"
+        wav_path = "loop_audio.wav"
+        final_video_path = f"{prompt_id}.mp4"
 
-    notify_brain_callback(
-        worker_url,
-        callback_secret,
-        {
-            "hand": "content_creator",
-            "channel_pair": args.channel_pair,
+        ffmpeg_video_cmd = [
+            "ffmpeg",
+            "-y",
+            "-f", "rawvideo",
+            "-vcodec", "rawvideo",
+            "-pix_fmt", "rgb24",
+            "-s", f"{WIDTH}x{HEIGHT}",
+            "-r", str(FPS),
+            "-i", "-",
+            "-an",
+            "-c:v", "libx264",
+            "-pix_fmt", "yuv420p",
+            "-crf", "18",
+            "-preset", "medium",
+            raw_video_path,
+        ]
+        proc = subprocess.Popen(ffmpeg_video_cmd, stdin=subprocess.PIPE)
+        try:
+            audio_events = render_frames_and_events(spec, proc.stdin)
+        finally:
+            if proc.stdin:
+                try:
+                    proc.stdin.close()
+                except Exception:
+                    pass
+        ret = proc.wait()
+        if ret != 0:
+            raise RuntimeError(f"FFmpeg raw video encoding failed with exit code {ret}")
+
+        print(f"[VideoGen] Rendered {spec['duration_sec'] * FPS} frames; synthesizing {len(audio_events)} audio events...", flush=True)
+        synthesize_audio(audio_events, spec["duration_sec"], wav_path)
+
+        mux_cmd = [
+            "ffmpeg",
+            "-y",
+            "-i", raw_video_path,
+            "-i", wav_path,
+            "-c:v", "copy",
+            "-c:a", "aac",
+            "-b:a", "192k",
+            "-shortest",
+            "-movflags", "+faststart",
+            final_video_path,
+        ]
+        subprocess.run(mux_cmd, check=True)
+
+        ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
+        drive_filename = f"{args.channel_pair}_{prompt_id}_{ts_tag}.mp4"
+        caption = str(target_prompt.get("caption") or "")
+        hashtags = target_prompt.get("hashtags") if isinstance(target_prompt.get("hashtags"), list) else []
+        desc = f"{concept_title}\n\n{caption}\n{' '.join(str(h) for h in hashtags)}".strip()
+
+        print(f"[VideoGen] Uploading '{drive_filename}' to Google Drive Store Room...", flush=True)
+        drive_info = upload_video_to_drive(
+            final_video_path,
+            drive_filename=drive_filename,
+            channel_pair=args.channel_pair,
+            description=desc,
+        )
+        print(f"[VideoGen] Uploaded to Drive: {drive_info['web_view_link']}", flush=True)
+
+        video_record = {
+            "video_id": f"vid-{prompt_id}-{ts_tag}",
             "prompt_id": prompt_id,
-            "data": video_record,
-        },
-    )
+            "concept_title": concept_title,
+            "archetype": spec["archetype"],
+            "duration_sec": spec["duration_sec"],
+            "resolution": f"{WIDTH}x{HEIGHT}",
+            "drive_file_id": drive_info["drive_file_id"],
+            "drive_file_name": drive_info["drive_file_name"],
+            "drive_link": drive_info["web_view_link"],
+            "drive_download_url": drive_info["download_url"],
+            "size_bytes": drive_info["size_bytes"],
+            "caption": caption,
+            "hashtags": hashtags,
+            "status": "ready_in_drive",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+        with open("video_generation_output.json", "w", encoding="utf-8") as f:
+            json.dump(video_record, f, indent=2, ensure_ascii=False)
+
+        notify_brain_callback(
+            worker_url,
+            callback_secret,
+            {
+                "hand": "content_creator",
+                "channel_pair": args.channel_pair,
+                "prompt_id": prompt_id,
+                "data": video_record,
+            },
+        )
+
+    except Exception as err:
+        err_msg = f"Sorry Bitch ! Couldnt Create and Uplaod the video on the drive | Error: {err}"
+        print(f"[VideoGen ERROR] {err_msg}", file=sys.stderr, flush=True)
+        fail_record = {
+            "prompt_id": prompt_id,
+            "status": "failed",
+            "error": err_msg,
+            "failed_at": datetime.now(timezone.utc).isoformat(),
+        }
+        with open("video_generation_output.json", "w", encoding="utf-8") as f:
+            json.dump(fail_record, f, indent=2, ensure_ascii=False)
+        try:
+            notify_brain_callback(
+                worker_url,
+                callback_secret,
+                {
+                    "hand": "content_creator_failed",
+                    "channel_pair": args.channel_pair,
+                    "prompt_id": prompt_id,
+                    "data": fail_record,
+                },
+            )
+        except Exception as cb_err:
+            print(f"[Callback ERROR] {cb_err}", file=sys.stderr, flush=True)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
