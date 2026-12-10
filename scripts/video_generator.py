@@ -681,7 +681,7 @@ def render_frames_and_events(spec, ffmpeg_stdin):
                     ripples.append([px, py, f, col])
 
             trails = [t for t in trails if (f - t[0]) <= 16]
-            for _, bf, tx, ty, tcol, trad in trails:
+            for bf, tx, ty, tcol, trad in trails:
                 age = clamp01((f - bf) / 16.0)
                 draw.ellipse([tx - trad * (1 - age * 0.5), ty - trad * (1 - age * 0.5), tx + trad * (1 - age * 0.5), ty + trad * (1 - age * 0.5)], fill=rgba(tcol, int(150 * (1.0 - age))))
 
@@ -730,7 +730,7 @@ def render_frames_and_events(spec, ffmpeg_stdin):
                     ripples.append([bx, by, f, col])
 
             trails = [t for t in trails if (f - t[0]) <= 15]
-            for _, bf, tx, ty, tcol, trad in trails:
+            for bf, tx, ty, tcol, trad in trails:
                 age = clamp01((f - bf) / 15.0)
                 draw.ellipse([tx - trad * (1 - age * 0.5), ty - trad * (1 - age * 0.5), tx + trad * (1 - age * 0.5), ty + trad * (1 - age * 0.5)], fill=rgba(tcol, int(145 * (1.0 - age))))
 
@@ -985,7 +985,7 @@ def notify_brain_callback(worker_url, callback_secret, payload):
     headers = {"Content-Type": "application/json"}
     if callback_secret:
         headers["X-Pravaah-Secret"] = callback_secret
-    r = requests.post(f"{worker_url.rstrip('/')}/callback", headers=headers, json=payload, timeout=25)
+    r = requests.post(f"{worker_url.rstrip('/')}/callback", headers=headers, json=payload, timeout=65)
     print(f"[Callback] Worker /callback status={r.status_code} body={r.text[:300]}", flush=True)
 
 
