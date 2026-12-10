@@ -1,0 +1,65 @@
+name: Pravaah Content Creator & Drive Store Room
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel_pair:
+        description: "Channel pair identifier (e.g., pair1 or pair2)"
+        required: false
+        default: "pair1"
+        type: string
+      prompt_id:
+        description: "Specific prompt_id from Brain's queue (leave blank for oldest queued prompt)"
+        required: false
+        default: ""
+        type: string
+      note:
+        description: "Optional note from Brain"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  render-and-store:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install --quiet numpy pillow requests cryptography
+
+      - name: Render 720p Loop & Upload to Google Drive
+        env:
+          PRAVAAH_WORKER_URL: ${{ secrets.PRAVAAH_WORKER_URL }}
+          PRAVAAH_CALLBACK_SECRET: ${{ secrets.PRAVAAH_CALLBACK_SECRET }}
+          GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
+          GDRIVE_CLIENT_SECRETS_JSON: ${{ secrets.GDRIVE_CLIENT_SECRETS_JSON }}
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
+          INPUT_CHANNEL_PAIR: ${{ inputs.channel_pair }}
+          INPUT_PROMPT_ID: ${{ inputs.prompt_id }}
+          INPUT_NOTE: ${{ inputs.note }}
+        run: |
+          python -m scripts.video_generator \
+            --channel-pair "$INPUT_CHANNEL_PAIR" \
+            --prompt-id "$INPUT_PROMPT_ID" \
+            --note "$INPUT_NOTE"
+
+      - name: Upload Rendered Video Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-loop-${{ inputs.channel_pair }}-${{ github.run_number }}
+          path: |
+            *.mp4
+            video_generation_output.json
+          retention-days: 7
