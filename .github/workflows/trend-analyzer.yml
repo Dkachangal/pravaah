@@ -1,0 +1,71 @@
+name: Pravaah Trend Analyzer & Prompt Generator
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel_pair:
+        description: "Channel pair identifier (e.g., pair1 or pair2)"
+        required: false
+        default: "pair1"
+        type: string
+      niche:
+        description: "Target niche provided dynamically by Pravaah Brain"
+        required: false
+        default: "oddly satisfying physics and musical loop animations"
+        type: string
+      instructions:
+        description: "Specific trend analysis and prompt generation instructions from Brain"
+        required: false
+        default: "Analyze latest viral IG Reels & YT Shorts in this niche and generate 3 seamless 15-20s 720p loop prompts."
+        type: string
+      count:
+        description: "Number of content prompts to generate (1-6)"
+        required: false
+        default: "3"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  analyze-trends:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install --quiet requests
+
+      - name: Run Dynamic Trend Analyzer
+        env:
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
+          YT_CLIENT_SECRETS_JSON: ${{ secrets.YT_CLIENT_SECRETS_JSON }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          PRAVAAH_WORKER_URL: ${{ secrets.PRAVAAH_WORKER_URL }}
+          PRAVAAH_CALLBACK_SECRET: ${{ secrets.PRAVAAH_CALLBACK_SECRET }}
+          INPUT_CHANNEL_PAIR: ${{ inputs.channel_pair }}
+          INPUT_NICHE: ${{ inputs.niche }}
+          INPUT_INSTRUCTIONS: ${{ inputs.instructions }}
+          INPUT_COUNT: ${{ inputs.count }}
+        run: |
+          python scripts/trend_analyzer.py \
+            --channel-pair "$INPUT_CHANNEL_PAIR" \
+            --niche "$INPUT_NICHE" \
+            --instructions "$INPUT_INSTRUCTIONS" \
+            --count "$INPUT_COUNT"
+
+      - name: Upload Trend Report Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: trend-analysis-${{ inputs.channel_pair }}-${{ github.run_number }}
+          path: trend_analysis_output.json
+          retention-days: 7
