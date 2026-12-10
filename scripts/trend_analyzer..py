@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
-from gemini_engine import GeminiEngine, rotated, redact
+from scripts.gemini_engine import GeminiEngine, rotated, redact
 
 USER_AGENT = "Mozilla/5.0 (compatible; PravaahTrendAnalyzer/1.0)"
 
