@@ -1,0 +1,26 @@
+name: Pravaah Loop Renderer
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel_pair:
+        description: "Target pair (pair1 or pair2)"
+        required: false
+        default: "pair1"
+      note:
+        description: "Loop or reel instructions from Pravaah"
+        required: false
+        default: "Test dispatch from Pravaah"
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log dispatch payload
+        run: |
+          echo "Triggered by Pravaah!"
+          echo "Pair: ${{ inputs.channel_pair }}"
+          echo "Note: ${{ inputs.note }}"
