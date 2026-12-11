@@ -14,9 +14,9 @@ on:
         default: "28"
         type: string
       max_videos:
-        description: "Max recent videos/reels to inspect per channel"
+        description: "Number of latest videos/reels to inspect per channel (5-10 recommended)"
         required: false
-        default: "25"
+        default: "10"
         type: string
       note:
         description: "Optional Brain note or strategic focus"
@@ -52,13 +52,16 @@ jobs:
           PRAVAAH_CALLBACK_SECRET: ${{ secrets.PRAVAAH_CALLBACK_SECRET }}
           PRAVAAH_CHANNELS_JSON: ${{ secrets.PRAVAAH_CHANNELS_JSON }}
           PAIR1_YT_TOKEN_JSON: ${{ secrets.PAIR1_YT_TOKEN_JSON }}
+          PAIR1_YT_CLIENT_SECRETS_JSON: ${{ secrets.PAIR1_YT_CLIENT_SECRETS_JSON }}
           PAIR1_IG_USER_ID: ${{ secrets.PAIR1_IG_USER_ID }}
           PAIR1_IG_ACCESS_TOKEN: ${{ secrets.PAIR1_IG_ACCESS_TOKEN }}
           PAIR2_YT_TOKEN_JSON: ${{ secrets.PAIR2_YT_TOKEN_JSON }}
+          PAIR2_YT_CLIENT_SECRETS_JSON: ${{ secrets.PAIR2_YT_CLIENT_SECRETS_JSON }}
           PAIR2_IG_USER_ID: ${{ secrets.PAIR2_IG_USER_ID }}
           PAIR2_IG_ACCESS_TOKEN: ${{ secrets.PAIR2_IG_ACCESS_TOKEN }}
           YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
           YT_CLIENT_SECRETS_JSON: ${{ secrets.YT_CLIENT_SECRETS_JSON }}
+          GDRIVE_CLIENT_SECRETS_JSON: ${{ secrets.GDRIVE_CLIENT_SECRETS_JSON }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           INPUT_CHANNEL_PAIR: ${{ inputs.channel_pair }}
