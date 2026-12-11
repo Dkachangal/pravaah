@@ -1,19 +1,15 @@
-
 {
   "expo": {
     "name": "Pravaah",
     "slug": "pravaah",
     "version": "1.0.0",
     "orientation": "portrait",
-
     "icon": "./assets/icon.png",
-
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#075B38"
     },
-
     "android": {
       "package": "com.dkachangal.pravaah",
       "adaptiveIcon": {
@@ -24,9 +20,13 @@
       },
       "edgeToEdgeEnabled": true
     },
-
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "5fcf4b46-7818-4ed0-aef3-e1cded4a97f3"
+      }
     }
   }
 }
