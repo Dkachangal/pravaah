@@ -5,7 +5,8 @@ Pravaah Hand #3: Brain-Directed Multi-Channel Publisher (Google Drive -> YouTube
 - Zero hardcoded videos, titles, hashtags, or channel tokens
 - Reads target video & overrides from Brain /state + workflow inputs (INPUT_CHANNEL_PAIR, INPUT_VIDEO_ID, etc.)
 - Resolves per-pair YouTube & Instagram credentials dynamically (PAIR1_*, PAIR2_*, or PRAVAAH_CHANNELS_JSON)
-- Downloads MP4 from Google Drive via Drive API v3 and publishes via resumable uploads on YouTube & Instagram
+- Downloads MP4 from Google Drive via Drive API v3, publishes via resumable uploads on YouTube & Instagram,
+  and deletes the video from Google Drive once publishing succeeds
 """
 import os
 import re
@@ -116,7 +117,7 @@ def get_pair_credentials(channel_pair):
 
 
 # ==============================================================================
-# GOOGLE DRIVE DOWNLOADER
+# GOOGLE DRIVE DOWNLOADER & CLEANUP
 # ==============================================================================
 def get_gdrive_access_token():
     tok = parse_json_secret(env_clean("GDRIVE_TOKEN_JSON") or env_clean("GOOGLE_DRIVE_TOKEN_JSON"))
@@ -178,6 +179,22 @@ def download_video_from_drive(drive_file_id, out_path):
         raise RuntimeError("Downloaded Drive file does not have a valid MP4 ftyp header.")
 
     return total_bytes
+
+
+def delete_video_from_drive(drive_file_id):
+    if not drive_file_id:
+        return False
+
+    token = get_gdrive_access_token()
+    url = f"{URL_GOOGLE_API}/drive/v3/files/{drive_file_id}?supportsAllDrives=true"
+    r = requests.delete(
+        url,
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=30,
+    )
+    if r.status_code not in (200, 204, 404):
+        raise RuntimeError(f"Drive delete failed ({r.status_code}): {r.text[:260]}")
+    return True
 
 
 # ==============================================================================
@@ -656,10 +673,22 @@ def main():
             else ("partial_published" if any_success else "failed")
         )
 
+        drive_deleted = False
+        drive_delete_error = ""
+        if overall_status == "published" and drive_file_id:
+            try:
+                print(f"[Uploader] Deleting published video '{drive_file_id}' from Google Drive Store Room...", flush=True)
+                drive_deleted = delete_video_from_drive(drive_file_id)
+                print(f"[Uploader] Deleted from Google Drive: {drive_file_id}", flush=True)
+            except Exception as del_err:
+                drive_delete_error = str(del_err)
+                print(f"[Uploader Drive Delete WARNING] {del_err}", file=sys.stderr, flush=True)
+
         publish_record = {
             "video_id": video_id,
             "prompt_id": prompt_id,
             "drive_file_id": drive_file_id,
+            "drive_deleted": drive_deleted,
             "channel_pair": args.channel_pair,
             "title": meta["yt_title"],
             "caption": meta["ig_caption"],
@@ -668,6 +697,8 @@ def main():
             "status": overall_status,
             "published_at": datetime.now(timezone.utc).isoformat(),
         }
+        if drive_delete_error:
+            publish_record["drive_delete_error"] = drive_delete_error
 
         with open("upload_output.json", "w", encoding="utf-8") as f:
             json.dump(publish_record, f, indent=2, ensure_ascii=False)
