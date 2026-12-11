@@ -374,7 +374,7 @@ def notify_brain_callback(worker_url, callback_secret, payload):
     headers = {"Content-Type": "application/json"}
     if callback_secret:
         headers["X-Pravaah-Secret"] = callback_secret
-    r = requests.post(f"{worker_url.rstrip('/')}/callback", headers=headers, json=payload, timeout=25)
+    r = requests.post(f"{worker_url.rstrip('/')}/callback", headers=headers, json=payload, timeout=65)
     print(f"[Callback] Worker /callback status={r.status_code} body={r.text[:300]}", flush=True)
 
 
