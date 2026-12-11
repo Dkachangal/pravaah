@@ -2,9 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 Pravaah Hand #2: Self-Contained Multi-Style 9:16 (720x1280) Viral Loop Generator + Google Drive Uploader
-- Zero local module imports that can fail (Drive uploader + video/audio renderer built into one file)
-- Supports Service Account (auto-discovers shared folder if GDRIVE_FOLDER_ID is unset) & OAuth2 Drive tokens
-- On ANY failure, sends exact failure callback ("Sorry Bitch ! Couldnt Create and Uplaod the video on the drive") to Brain
+- Reads all credentials strictly from environment variables / GitHub Secrets
 """
 import os
 import re
@@ -92,8 +90,8 @@ def _token_from_oauth():
         return None
     sec = parse_json_secret(env_clean("GDRIVE_CLIENT_SECRETS_JSON") or env_clean("YT_CLIENT_SECRETS_JSON"))
     client = sec.get("installed") or sec.get("web") or sec
-    cid = tok.get("client_id") or client.get("client_id")
-    csec = tok.get("client_secret") or client.get("client_secret")
+    cid = tok.get("client_id") or env_clean("GDRIVE_CLIENT_ID") or client.get("client_id")
+    csec = tok.get("client_secret") or env_clean("GDRIVE_CLIENT_SECRET") or client.get("client_secret")
     rtok = tok.get("refresh_token")
     if not (cid and csec and rtok):
         raise RuntimeError("GDRIVE_TOKEN_JSON is missing client_id, client_secret, or refresh_token.")
@@ -158,11 +156,10 @@ def get_drive_auth():
     sa_res = _token_from_service_account()
     if sa_res:
         return sa_res[0], "service_account", sa_res[1]
-    raise RuntimeError("No Google Drive credentials found (set GDRIVE_SERVICE_ACCOUNT_JSON or GDRIVE_TOKEN_JSON).")
+    raise RuntimeError("No Google Drive credentials found (set GDRIVE_TOKEN_JSON or GDRIVE_SERVICE_ACCOUNT_JSON).")
 
 
 def _find_shared_root_folder(token):
-    """For Service Accounts without GDRIVE_FOLDER_ID, locates any folder explicitly shared with the SA."""
     headers = {"Authorization": f"Bearer {token}"}
     r = requests.get(
         f"{URL_GOOGLE_API}/drive/v3/files",
@@ -235,8 +232,7 @@ def upload_video_to_drive(file_path, drive_filename, channel_pair="pair1", descr
         base_folder_id = _find_shared_root_folder(token)
         if not base_folder_id:
             raise RuntimeError(
-                f"Service Account ({sa_email}) has 0 GB personal Drive quota and no shared folder was found. "
-                f"Create a folder in your Google Drive, share it as Editor with {sa_email}, and set GDRIVE_FOLDER_ID (or just share it)."
+                f"Service Account ({sa_email}) has 0 GB personal Drive quota and no shared folder was found."
             )
 
     if not base_folder_id:
