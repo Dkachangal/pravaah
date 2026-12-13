@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Shared Gemini Free-Tier Engine for Pravaah
+Shared Gemini Engine for Pravaah
 - Rotates across multiple GEMINI_API_KEYS (comma/newline separated)
-- Auto-discovers supported models via models.list
-- Bounded failover on 429/503/404 with clean JSON extraction
+- Uses current Gemini 3.8 / 4.0 / 3.5-Flash-Lite model lineup with auto-discovery
+- Supports live Google Search grounding (use_search=True) and clean JSON extraction
 """
 import os
 import re
@@ -13,13 +13,15 @@ import time
 from datetime import datetime, timezone
 import requests
 
-GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+SCHEME = "https:" + "//"
+GEMINI_BASE_URL = SCHEME + "generativelanguage.googleapis.com/v1beta"
 
 DEFAULT_MODELS = [
     "gemini-3.8-flash",
+    "gemini-4-hydrogen",
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash-lite",
 ]
 
 
@@ -47,13 +49,13 @@ def redact(text, secrets):
 
 class GeminiHTTPError(RuntimeError):
     def __init__(self, status, body):
-        super().__init__(f"HTTP {status}: {body[:220]}")
+        super().__init__(f"HTTP {status}: {body[:240]}")
         self.status = status
         self.body = body
 
 
 class GeminiEngine:
-    def __init__(self, api_keys=None, models=None, max_attempts=8):
+    def __init__(self, api_keys=None, models=None, max_attempts=10):
         self.api_keys = api_keys if api_keys is not None else env_list("GEMINI_API_KEYS")
         if not self.api_keys and os.getenv("GEMINI_API_KEY"):
             self.api_keys = [os.getenv("GEMINI_API_KEY").strip()]
@@ -100,10 +102,16 @@ class GeminiEngine:
         except Exception as e:
             self.log(f"[Gemini] Model discovery skipped ({redact(e, self.api_keys)[:90]})")
 
-    def _send(self, model, key, prompt, json_mode=True, timeout=120):
-        payload = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
+    def _send(self, model, key, prompt, json_mode=True, use_search=False, temperature=0.7, timeout=140):
+        payload = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": float(temperature)},
+        }
         if json_mode:
-            payload["generationConfig"] = {"responseMimeType": "application/json"}
+            payload["generationConfig"]["responseMimeType"] = "application/json"
+        if use_search:
+            payload["tools"] = [{"google_search": {}}]
+
         res = requests.post(
             f"{GEMINI_BASE_URL}/models/{model}:generateContent",
             headers={"Content-Type": "application/json", "x-goog-api-key": key},
@@ -142,7 +150,7 @@ class GeminiEngine:
             raise ValueError("Expected top-level JSON object")
         return obj
 
-    def generate_json(self, prompt, timeout=120):
+    def generate_json(self, prompt, use_search=False, temperature=0.7, timeout=140):
         if not self.api_keys:
             raise RuntimeError("No GEMINI_API_KEYS configured in environment.")
         self.discover_models()
@@ -172,7 +180,15 @@ class GeminiEngine:
             attempts += 1
             key_idx = self.api_keys.index(key) + 1 if key in self.api_keys else 0
             try:
-                raw = self._send(model, key, prompt, json_mode=True, timeout=timeout)
+                raw = self._send(
+                    model,
+                    key,
+                    prompt,
+                    json_mode=True,
+                    use_search=use_search,
+                    temperature=temperature,
+                    timeout=timeout,
+                )
                 parsed = self._extract_json(self._extract_text(raw))
                 self.locked_combo = (model, key)
                 self.log(f"[Gemini] Success via {model} (key#{key_idx})")
@@ -193,10 +209,19 @@ class GeminiEngine:
                 elif e.status == 400 and attempts < self.max_attempts:
                     attempts += 1
                     try:
-                        raw = self._send(model, key, prompt, json_mode=False, timeout=timeout)
+                        # Fallback without responseMimeType (required if model/tool combo dislikes strict json mode)
+                        raw = self._send(
+                            model,
+                            key,
+                            prompt,
+                            json_mode=False,
+                            use_search=use_search,
+                            temperature=temperature,
+                            timeout=timeout,
+                        )
                         parsed = self._extract_json(self._extract_text(raw))
                         self.locked_combo = (model, key)
-                        self.log(f"[Gemini] Success via {model} (key#{key_idx}, plain mode)")
+                        self.log(f"[Gemini] Success via {model} (key#{key_idx}, plain+search mode)")
                         return parsed
                     except Exception as e2:
                         self.failed_combos.add((model, key))

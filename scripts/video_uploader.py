@@ -2,11 +2,10 @@
 # -*- coding: utf-8 -*-
 """
 Pravaah Hand #3: Brain-Directed Multi-Channel Publisher (Google Drive -> YouTube Shorts & Instagram Reels)
-- Zero hardcoded videos, titles, hashtags, or channel tokens
-- Reads target video & overrides from Brain /state + workflow inputs (INPUT_CHANNEL_PAIR, INPUT_VIDEO_ID, etc.)
-- Resolves per-pair YouTube & Instagram credentials dynamically (PAIR1_*, PAIR2_*, or PRAVAAH_CHANNELS_JSON)
-- Downloads MP4 from Google Drive via Drive API v3, publishes via resumable uploads on YouTube & Instagram,
-  and deletes the video from Google Drive once publishing succeeds
+- Idempotent on partial retries (skips platforms already marked 'published' on that video)
+- Scrubs #Shorts completely from Instagram captions
+- Supports both Google Drive OAuth (GDRIVE_TOKEN_JSON) and Service Account (GDRIVE_SERVICE_ACCOUNT_JSON)
+- Deletes published MP4 from Drive and syncs live Drive Store Room count back to Brain
 """
 import os
 import re
@@ -33,7 +32,12 @@ URL_FB_GRAPH = _host("graph", "facebook", "com")
 URL_IG_GRAPH = _host("graph", "instagram", "com")
 URL_IG_WEB = _host("www", "instagram", "com")
 
-IG_API_VERSION = "v22.0"
+IG_API_VERSION = os.getenv("IG_API_VERSION", "v22.0").strip() or "v22.0"
+
+try:
+    from scripts.gdrive_uploader import list_store_room_videos, get_drive_access_token
+except ModuleNotFoundError:
+    from gdrive_uploader import list_store_room_videos, get_drive_access_token
 
 
 def clean_url(raw):
@@ -58,18 +62,7 @@ def parse_json_secret(raw):
     return {}
 
 
-# ==============================================================================
-# DYNAMIC PER-PAIR CREDENTIAL RESOLVER
-# ==============================================================================
 def get_pair_credentials(channel_pair):
-    """
-    Resolves YouTube & Instagram credentials for any channel pair (pair1, pair2, ...)
-    without hardcoding channel IDs or secrets.
-    Lookup order:
-      1. PRAVAAH_CHANNELS_JSON[channel_pair]
-      2. <PAIR_KEY>_YT_TOKEN_JSON / <PAIR_KEY>_IG_USER_ID / <PAIR_KEY>_IG_ACCESS_TOKEN
-      3. Fallback YT_TOKEN_JSON / IG_USER_ID / IG_ACCESS_TOKEN
-    """
     pair_key = re.sub(r"[^A-Z0-9]", "_", str(channel_pair or "pair1").upper())
     channels_map = parse_json_secret(env_clean("PRAVAAH_CHANNELS_JSON"))
     pair_cfg = channels_map.get(channel_pair) if isinstance(channels_map.get(channel_pair), dict) else {}
@@ -92,8 +85,20 @@ def get_pair_credentials(channel_pair):
 
     if yt_tok:
         yt_tok = dict(yt_tok)
-        yt_tok.setdefault("client_id", pair_cfg.get("yt_client_id") or env_clean(f"{pair_key}_YT_CLIENT_ID") or env_clean("YT_CLIENT_ID") or yt_client.get("client_id"))
-        yt_tok.setdefault("client_secret", pair_cfg.get("yt_client_secret") or env_clean(f"{pair_key}_YT_CLIENT_SECRET") or env_clean("YT_CLIENT_SECRET") or yt_client.get("client_secret"))
+        yt_tok.setdefault(
+            "client_id",
+            pair_cfg.get("yt_client_id")
+            or env_clean(f"{pair_key}_YT_CLIENT_ID")
+            or env_clean("YT_CLIENT_ID")
+            or yt_client.get("client_id"),
+        )
+        yt_tok.setdefault(
+            "client_secret",
+            pair_cfg.get("yt_client_secret")
+            or env_clean(f"{pair_key}_YT_CLIENT_SECRET")
+            or env_clean("YT_CLIENT_SECRET")
+            or yt_client.get("client_secret"),
+        )
 
     ig_user_id = str(
         pair_cfg.get("ig_user_id")
@@ -116,43 +121,11 @@ def get_pair_credentials(channel_pair):
     }
 
 
-# ==============================================================================
-# GOOGLE DRIVE DOWNLOADER & CLEANUP
-# ==============================================================================
-def get_gdrive_access_token():
-    tok = parse_json_secret(env_clean("GDRIVE_TOKEN_JSON") or env_clean("GOOGLE_DRIVE_TOKEN_JSON"))
-    if not tok:
-        raise RuntimeError("GDRIVE_TOKEN_JSON is missing; cannot authenticate to Google Drive.")
-
-    sec = parse_json_secret(env_clean("GDRIVE_CLIENT_SECRETS_JSON") or env_clean("YT_CLIENT_SECRETS_JSON"))
-    client = sec.get("installed") or sec.get("web") or sec
-    cid = tok.get("client_id") or env_clean("GDRIVE_CLIENT_ID") or client.get("client_id")
-    csec = tok.get("client_secret") or env_clean("GDRIVE_CLIENT_SECRET") or client.get("client_secret")
-    rtok = tok.get("refresh_token")
-
-    if not (cid and csec and rtok):
-        raise RuntimeError("GDRIVE_TOKEN_JSON is missing client_id, client_secret, or refresh_token.")
-
-    r = requests.post(
-        f"{URL_GOOGLE_OAUTH}/token",
-        data={
-            "client_id": cid,
-            "client_secret": csec,
-            "refresh_token": rtok,
-            "grant_type": "refresh_token",
-        },
-        timeout=20,
-    )
-    if r.status_code != 200:
-        raise RuntimeError(f"Drive OAuth refresh failed ({r.status_code}): {r.text[:220]}")
-    return r.json().get("access_token")
-
-
 def download_video_from_drive(drive_file_id, out_path):
     if not drive_file_id:
         raise RuntimeError("Missing drive_file_id for target video.")
 
-    token = get_gdrive_access_token()
+    token = get_drive_access_token()
     url = f"{URL_GOOGLE_API}/drive/v3/files/{drive_file_id}?alt=media&supportsAllDrives=true"
     r = requests.get(
         url,
@@ -185,7 +158,7 @@ def delete_video_from_drive(drive_file_id):
     if not drive_file_id:
         return False
 
-    token = get_gdrive_access_token()
+    token = get_drive_access_token()
     url = f"{URL_GOOGLE_API}/drive/v3/files/{drive_file_id}?supportsAllDrives=true"
     r = requests.delete(
         url,
@@ -197,9 +170,6 @@ def delete_video_from_drive(drive_file_id):
     return True
 
 
-# ==============================================================================
-# AESTHETIC TITLE, CAPTION & HASHTAG BUILDER
-# ==============================================================================
 def normalize_hashtags(raw_tags, prompt_tags=None):
     tags = []
     seen = set()
@@ -272,10 +242,13 @@ def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_
         yt_desc_parts.append(hashtag_line)
     yt_description = "\n\n".join(yt_desc_parts)[:4900]
 
-    ig_tags = [t for t in hashtags if t.lower() != "#shorts"][:15]
-    ig_parts = [f"{clean_title} ✨"]
-    if base_caption and base_caption.lower() != clean_title.lower():
-        ig_parts.append(base_caption)
+    # Strip #Shorts / #Short completely from Instagram title, body, and hashtags
+    ig_clean_title = re.sub(r"#shorts?\b", "", clean_title, flags=re.IGNORECASE).strip(" ✨.|-")
+    ig_clean_body = re.sub(r"#shorts?\b", "", base_caption, flags=re.IGNORECASE).strip()
+    ig_tags = [t for t in hashtags if t.lower() not in ("#shorts", "#short")][:15]
+    ig_parts = [f"{ig_clean_title} ✨"]
+    if ig_clean_body and ig_clean_body.lower() != ig_clean_title.lower():
+        ig_parts.append(ig_clean_body)
     if ig_tags:
         ig_parts.append(".\n.\n" + " ".join(ig_tags))
     ig_caption = "\n\n".join(ig_parts)[:2150]
@@ -291,9 +264,6 @@ def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_
     }
 
 
-# ==============================================================================
-# YOUTUBE SHORTS UPLOADER (YouTube Data API v3 Resumable Upload)
-# ==============================================================================
 def refresh_youtube_access_token(yt_tok):
     if not yt_tok:
         raise RuntimeError("Missing YouTube OAuth token JSON for this channel pair.")
@@ -383,9 +353,6 @@ def upload_to_youtube_shorts(file_path, yt_tok, meta, privacy_status="public", c
     }
 
 
-# ==============================================================================
-# INSTAGRAM REELS UPLOADER (Graph API Resumable Binary Upload)
-# ==============================================================================
 def upload_to_instagram_reels(file_path, ig_user_id, ig_access_token, meta):
     if not ig_user_id or not ig_access_token:
         raise RuntimeError("Missing IG_USER_ID or IG_ACCESS_TOKEN for this channel pair.")
@@ -491,9 +458,6 @@ def upload_to_instagram_reels(file_path, ig_user_id, ig_access_token, meta):
     }
 
 
-# ==============================================================================
-# BRAIN STATE & CALLBACK HELPERS
-# ==============================================================================
 def fetch_brain_state(worker_url):
     r = requests.get(f"{worker_url.rstrip('/')}/state", timeout=20)
     r.raise_for_status()
@@ -537,9 +501,12 @@ def select_target_video(state, channel_pair, video_id="", prompt_id="", drive_fi
                 break
 
     if target is None and prompt_id:
-        for item in store_room:
-            if isinstance(item, dict) and item.get("prompt_id") == prompt_id and item.get("status") == "ready_in_drive":
-                target = dict(item)
+        for status_pref in ("publishing", "ready_in_drive", "partial_published"):
+            for item in store_room:
+                if isinstance(item, dict) and item.get("prompt_id") == prompt_id and item.get("status") == status_pref:
+                    target = dict(item)
+                    break
+            if target is not None:
                 break
         if target is None:
             for item in store_room:
@@ -548,9 +515,12 @@ def select_target_video(state, channel_pair, video_id="", prompt_id="", drive_fi
                     break
 
     if target is None:
-        for item in store_room:
-            if isinstance(item, dict) and item.get("status") == "ready_in_drive":
-                target = dict(item)
+        for status_pref in ("publishing", "ready_in_drive", "partial_published"):
+            for item in store_room:
+                if isinstance(item, dict) and item.get("status") == status_pref:
+                    target = dict(item)
+                    break
+            if target is not None:
                 break
 
     if not target:
@@ -614,10 +584,14 @@ def main():
         prompt_id = str(video_rec.get("prompt_id") or prompt_id or "unknown-prompt")
         drive_file_id = str(video_rec.get("drive_file_id") or drive_file_id)
 
+        prior_platforms = video_rec.get("platforms") if isinstance(video_rec.get("platforms"), dict) else {}
+        yt_already_done = (prior_platforms.get("youtube") or {}).get("status") == "published"
+        ig_already_done = (prior_platforms.get("instagram") or {}).get("status") == "published"
+
         print(f"[Uploader] Pair={args.channel_pair} | Video='{video_id}' | DriveID='{drive_file_id}'", flush=True)
 
         local_mp4 = f"{video_id}.mp4"
-        print(f"[Uploader] Downloading MP4 from Google Drive Store Room...", flush=True)
+        print("[Uploader] Downloading MP4 from Google Drive Store Room...", flush=True)
         size_bytes = download_video_from_drive(drive_file_id, local_mp4)
         print(f"[Uploader] Downloaded {size_bytes} bytes -> {local_mp4}", flush=True)
 
@@ -631,38 +605,44 @@ def main():
         print(f"[Uploader] Title='{meta['yt_title']}' | Hashtags={' '.join(meta['hashtags'])}", flush=True)
 
         creds = get_pair_credentials(args.channel_pair)
-        results = {}
+        results = dict(prior_platforms)
         errors = {}
 
         if want_yt:
-            try:
-                print(f"[Uploader] Publishing to YouTube Shorts ({args.channel_pair})...", flush=True)
-                results["youtube"] = upload_to_youtube_shorts(
-                    local_mp4,
-                    yt_tok=creds["yt_token"],
-                    meta=meta,
-                    privacy_status=args.privacy,
-                )
-                print(f"[Uploader] YouTube published: {results['youtube']['url']}", flush=True)
-            except Exception as yt_err:
-                errors["youtube"] = str(yt_err)
-                results["youtube"] = {"status": "failed", "error": str(yt_err)}
-                print(f"[Uploader YT ERROR] {yt_err}", file=sys.stderr, flush=True)
+            if yt_already_done:
+                print(f"[Uploader] YouTube already published ({results['youtube'].get('url')}); skipping duplicate.", flush=True)
+            else:
+                try:
+                    print(f"[Uploader] Publishing to YouTube Shorts ({args.channel_pair})...", flush=True)
+                    results["youtube"] = upload_to_youtube_shorts(
+                        local_mp4,
+                        yt_tok=creds["yt_token"],
+                        meta=meta,
+                        privacy_status=args.privacy,
+                    )
+                    print(f"[Uploader] YouTube published: {results['youtube']['url']}", flush=True)
+                except Exception as yt_err:
+                    errors["youtube"] = str(yt_err)
+                    results["youtube"] = {"status": "failed", "error": str(yt_err)}
+                    print(f"[Uploader YT ERROR] {yt_err}", file=sys.stderr, flush=True)
 
         if want_ig:
-            try:
-                print(f"[Uploader] Publishing to Instagram Reels ({args.channel_pair})...", flush=True)
-                results["instagram"] = upload_to_instagram_reels(
-                    local_mp4,
-                    ig_user_id=creds["ig_user_id"],
-                    ig_access_token=creds["ig_access_token"],
-                    meta=meta,
-                )
-                print(f"[Uploader] Instagram published: {results['instagram']['url']}", flush=True)
-            except Exception as ig_err:
-                errors["instagram"] = str(ig_err)
-                results["instagram"] = {"status": "failed", "error": str(ig_err)}
-                print(f"[Uploader IG ERROR] {ig_err}", file=sys.stderr, flush=True)
+            if ig_already_done:
+                print(f"[Uploader] Instagram already published ({results['instagram'].get('url')}); skipping duplicate.", flush=True)
+            else:
+                try:
+                    print(f"[Uploader] Publishing to Instagram Reels ({args.channel_pair})...", flush=True)
+                    results["instagram"] = upload_to_instagram_reels(
+                        local_mp4,
+                        ig_user_id=creds["ig_user_id"],
+                        ig_access_token=creds["ig_access_token"],
+                        meta=meta,
+                    )
+                    print(f"[Uploader] Instagram published: {results['instagram']['url']}", flush=True)
+                except Exception as ig_err:
+                    errors["instagram"] = str(ig_err)
+                    results["instagram"] = {"status": "failed", "error": str(ig_err)}
+                    print(f"[Uploader IG ERROR] {ig_err}", file=sys.stderr, flush=True)
 
         any_success = any(
             isinstance(v, dict) and v.get("status") == "published"
@@ -684,11 +664,19 @@ def main():
                 drive_delete_error = str(del_err)
                 print(f"[Uploader Drive Delete WARNING] {del_err}", file=sys.stderr, flush=True)
 
+        live_drive_files = []
+        try:
+            live_drive_files = list_store_room_videos(args.channel_pair)
+        except Exception as list_err:
+            print(f"[Uploader Drive List WARNING] {list_err}", file=sys.stderr, flush=True)
+
         publish_record = {
             "video_id": video_id,
             "prompt_id": prompt_id,
             "drive_file_id": drive_file_id,
             "drive_deleted": drive_deleted,
+            "drive_live_count": len(live_drive_files),
+            "drive_live_files": live_drive_files,
             "channel_pair": args.channel_pair,
             "title": meta["yt_title"],
             "caption": meta["ig_caption"],
