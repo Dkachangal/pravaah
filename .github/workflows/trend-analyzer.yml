@@ -16,7 +16,7 @@ on:
       instructions:
         description: "Specific trend analysis and prompt generation instructions from Brain"
         required: false
-        default: "Analyze latest viral IG Reels & YT Shorts in this niche and generate 3 seamless 15-20s 720p loop prompts."
+        default: "Analyze latest viral IG Reels & YT Shorts in this niche and generate 3 seamless 15-18s 720p loop blueprints."
         type: string
       count:
         description: "Number of content prompts to generate (1-6)"
@@ -46,6 +46,8 @@ jobs:
       - name: Run Dynamic Trend Analyzer
         env:
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
           YT_CLIENT_SECRETS_JSON: ${{ secrets.YT_CLIENT_SECRETS_JSON }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
@@ -64,6 +66,7 @@ jobs:
             --count "$INPUT_COUNT"
 
       - name: Upload Trend Report Artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: trend-analysis-${{ inputs.channel_pair }}-${{ github.run_number }}

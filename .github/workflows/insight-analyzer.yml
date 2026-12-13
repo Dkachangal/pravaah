@@ -46,8 +46,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests
 
-      - name: Collect YouTube & Instagram insights and report to Brain
+      - name: Collect YouTube & Instagram insights and derive strategic observations
         env:
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           PRAVAAH_WORKER_URL: ${{ secrets.PRAVAAH_WORKER_URL }}
           PRAVAAH_CALLBACK_SECRET: ${{ secrets.PRAVAAH_CALLBACK_SECRET }}
           PRAVAAH_CHANNELS_JSON: ${{ secrets.PRAVAAH_CHANNELS_JSON }}
