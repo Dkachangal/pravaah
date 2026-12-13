@@ -191,13 +191,7 @@ def normalize_hashtags(raw_tags, prompt_tags=None):
         for t in prompt_tags:
             _add(t)
 
-    for fallback in ("#satisfying", "#oddlysatisfying", "#visualasmr", "#loop", "#shorts"):
-        if len(tags) >= 12:
-            break
-        _add(fallback)
-
     return tags[:15]
-
 
 def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_caption="", override_hashtags=""):
     concept = str(
