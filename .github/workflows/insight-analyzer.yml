@@ -14,9 +14,9 @@ on:
         default: "28"
         type: string
       max_videos:
-        description: "Max recent videos/reels to inspect per channel"
+        description: "Max recent videos/reels to inspect per channel (200 = full channel)"
         required: false
-        default: "25"
+        default: "200"
         type: string
       note:
         description: "Optional Brain note or strategic focus"
@@ -30,7 +30,7 @@ permissions:
 jobs:
   collect-insights:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -58,8 +58,14 @@ jobs:
           PAIR1_IG_USER_ID: ${{ secrets.PAIR1_IG_USER_ID }}
           PAIR1_IG_ACCESS_TOKEN: ${{ secrets.PAIR1_IG_ACCESS_TOKEN }}
           PAIR2_YT_TOKEN_JSON: ${{ secrets.PAIR2_YT_TOKEN_JSON }}
+          PAIR2_YT_CLIENT_ID: ${{ secrets.PAIR2_YT_CLIENT_ID }}
+          PAIR2_YT_CLIENT_SECRET: ${{ secrets.PAIR2_YT_CLIENT_SECRET }}
+          PAIR2_YT_REFRESH_TOKEN: ${{ secrets.PAIR2_YT_REFRESH_TOKEN }}
           PAIR2_IG_USER_ID: ${{ secrets.PAIR2_IG_USER_ID }}
           PAIR2_IG_ACCESS_TOKEN: ${{ secrets.PAIR2_IG_ACCESS_TOKEN }}
+          BOUNCY_YT_TOKEN_JSON: ${{ secrets.BOUNCY_YT_TOKEN_JSON }}
+          BOUNCY_IG_USER_ID: ${{ secrets.BOUNCY_IG_USER_ID }}
+          BOUNCY_IG_ACCESS_TOKEN: ${{ secrets.BOUNCY_IG_ACCESS_TOKEN }}
           YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
           YT_CLIENT_SECRETS_JSON: ${{ secrets.YT_CLIENT_SECRETS_JSON }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Pravaah Hand #4: Deep Multi-Channel Video & Account Insights + Strategic Observation Engine
-- Collects YouTube Data/Analytics + recent viewer comments + Instagram Graph API v22+ Reels metrics & comments
-- Computes derived diagnostic ratios (save rate, share rate, retention ratio, YT vs IG gap)
-- Runs a Gemini Strategic Post-Mortem to extract real cause-and-effect observations, per-video autopsies,
-  winning formulas, a kill-list, and an actionable directive automatically fed into trend-analyzer.yml
+Pravaah Hand #4: Full-Channel Multi-Pair Video & Account Insights + Strategic Observation Engine
+- Collects full-channel YouTube Data/Analytics (Shorts + Long-Form + Lifetime & Window) + viewer comments
+- Collects full-account Instagram Graph API v22+ Reels, Feed Videos, Carousels & Image metrics + comments
+- Computes deterministic Python totals & per-type breakdowns before LLM synthesis
+- Enforces strict grounding & callback authentication verification
 """
 import os
 import re
@@ -13,6 +13,7 @@ import sys
 import json
 import base64
 import argparse
+from statistics import median
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -79,13 +80,16 @@ def discover_target_pairs(requested_pair, state):
     raw = str(requested_pair or "all").strip().lower()
     if raw and raw not in ("all", "*", "both"):
         pairs = [p.strip() for p in re.split(r"[\s,|]+", raw) if p.strip()]
-        return list(dict.fromkeys(pairs)) or ["pair1"]
+        return list(dict.fromkeys(pairs)) or ["pair1", "pair2"]
 
-    discovered = []
+    # Always include pair1 and pair2 by default so active Pair 2 is never silently skipped
+    discovered = ["pair1", "pair2"]
+
     channels_map = parse_json_secret(env_clean("PRAVAAH_CHANNELS_JSON"))
     for k in channels_map.keys():
-        if k not in discovered:
-            discovered.append(k)
+        k_norm = str(k).strip().lower()
+        if k_norm and k_norm not in discovered:
+            discovered.append(k_norm)
 
     for env_key in sorted(os.environ.keys()):
         m = re.match(r"^(PAIR\d+)_(YT_TOKEN_JSON|IG_USER_ID|IG_ACCESS_TOKEN)$", env_key)
@@ -98,61 +102,88 @@ def discover_target_pairs(requested_pair, state):
         sec_obj = state.get(section)
         if isinstance(sec_obj, dict):
             for k in sec_obj.keys():
-                if k not in discovered:
-                    discovered.append(k)
+                k_norm = str(k).strip().lower()
+                if k_norm and k_norm not in discovered:
+                    discovered.append(k_norm)
 
-    return discovered or ["pair1"]
+    return discovered
 
 
 def get_pair_credentials(channel_pair):
-    pair_key = re.sub(r"[^A-Z0-9]", "_", str(channel_pair or "pair1").upper())
+    pair_norm = str(channel_pair or "pair1").strip().lower()
+    pair_key = re.sub(r"[^A-Z0-9]", "_", pair_norm.upper())
     channels_map = parse_json_secret(env_clean("PRAVAAH_CHANNELS_JSON"))
-    pair_cfg = channels_map.get(channel_pair) if isinstance(channels_map.get(channel_pair), dict) else {}
+    pair_cfg = (
+        channels_map.get(pair_norm)
+        if isinstance(channels_map.get(pair_norm), dict)
+        else (channels_map.get(channel_pair) if isinstance(channels_map.get(channel_pair), dict) else {})
+    )
 
     yt_raw = (
         pair_cfg.get("yt_token_json")
         or pair_cfg.get("yt_token")
         or env_clean(f"{pair_key}_YT_TOKEN_JSON")
-        or (env_clean("YT_TOKEN_JSON") if channel_pair == "pair1" else "")
-        or (env_clean("YOUTUBE_TOKEN_JSON") if channel_pair == "pair1" else "")
+        or (env_clean("BOUNCY_YT_TOKEN_JSON") if pair_norm == "pair2" else "")
+        or (env_clean("YT_TOKEN_JSON") if pair_norm == "pair1" else "")
+        or (env_clean("YOUTUBE_TOKEN_JSON") if pair_norm == "pair1" else "")
     )
     yt_tok = yt_raw if isinstance(yt_raw, dict) else parse_json_secret(yt_raw)
 
     yt_client_sec = parse_json_secret(
         env_clean(f"{pair_key}_YT_CLIENT_SECRETS_JSON")
+        or (env_clean("BOUNCY_YT_CLIENT_SECRETS_JSON") if pair_norm == "pair2" else "")
         or env_clean("YT_CLIENT_SECRETS_JSON")
         or env_clean("GDRIVE_CLIENT_SECRETS_JSON")
     )
     yt_client = yt_client_sec.get("installed") or yt_client_sec.get("web") or yt_client_sec
 
+    # Support split YouTube secrets (e.g. PAIR2_YT_CLIENT_ID / SECRET / REFRESH_TOKEN)
+    split_cid = (
+        pair_cfg.get("yt_client_id")
+        or env_clean(f"{pair_key}_YT_CLIENT_ID")
+        or (env_clean("BOUNCY_YT_CLIENT_ID") if pair_norm == "pair2" else "")
+        or env_clean("YT_CLIENT_ID")
+        or yt_client.get("client_id")
+    )
+    split_csec = (
+        pair_cfg.get("yt_client_secret")
+        or env_clean(f"{pair_key}_YT_CLIENT_SECRET")
+        or (env_clean("BOUNCY_YT_CLIENT_SECRET") if pair_norm == "pair2" else "")
+        or env_clean("YT_CLIENT_SECRET")
+        or yt_client.get("client_secret")
+    )
+    split_rtok = (
+        pair_cfg.get("yt_refresh_token")
+        or env_clean(f"{pair_key}_YT_REFRESH_TOKEN")
+        or (env_clean("BOUNCY_YT_REFRESH_TOKEN") if pair_norm == "pair2" else "")
+        or env_clean("YT_REFRESH_TOKEN")
+    )
+
+    if not yt_tok and split_rtok:
+        yt_tok = {"refresh_token": split_rtok}
+
     if yt_tok:
         yt_tok = dict(yt_tok)
-        yt_tok.setdefault(
-            "client_id",
-            pair_cfg.get("yt_client_id")
-            or env_clean(f"{pair_key}_YT_CLIENT_ID")
-            or env_clean("YT_CLIENT_ID")
-            or yt_client.get("client_id"),
-        )
-        yt_tok.setdefault(
-            "client_secret",
-            pair_cfg.get("yt_client_secret")
-            or env_clean(f"{pair_key}_YT_CLIENT_SECRET")
-            or env_clean("YT_CLIENT_SECRET")
-            or yt_client.get("client_secret"),
-        )
+        if split_cid:
+            yt_tok.setdefault("client_id", split_cid)
+        if split_csec:
+            yt_tok.setdefault("client_secret", split_csec)
+        if split_rtok:
+            yt_tok.setdefault("refresh_token", split_rtok)
 
     ig_user_id = str(
         pair_cfg.get("ig_user_id")
         or env_clean(f"{pair_key}_IG_USER_ID")
-        or (env_clean("IG_USER_ID") if channel_pair == "pair1" else "")
+        or (env_clean("BOUNCY_IG_USER_ID") if pair_norm == "pair2" else "")
+        or (env_clean("IG_USER_ID") if pair_norm == "pair1" else "")
         or ""
     ).strip()
 
     ig_access_token = str(
         pair_cfg.get("ig_access_token")
         or env_clean(f"{pair_key}_IG_ACCESS_TOKEN")
-        or (env_clean("IG_ACCESS_TOKEN") if channel_pair == "pair1" else "")
+        or (env_clean("BOUNCY_IG_ACCESS_TOKEN") if pair_norm == "pair2" else "")
+        or (env_clean("IG_ACCESS_TOKEN") if pair_norm == "pair1" else "")
         or ""
     ).strip()
 
@@ -161,7 +192,6 @@ def get_pair_credentials(channel_pair):
         "ig_user_id": ig_user_id,
         "ig_access_token": ig_access_token,
     }
-
 
 def refresh_youtube_access_token(yt_tok):
     if not yt_tok:
@@ -194,12 +224,22 @@ def _parse_iso_duration_sec(dur_str):
     return int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + int(m.group(3) or 0)
 
 
+def _classify_yt_video_type(title, duration_sec, tags):
+    t_lower = str(title or "").lower()
+    tag_str = " ".join(str(x).lower() for x in (tags or []))
+    if "#short" in t_lower or "#short" in tag_str or (0 < duration_sec <= 60):
+        return "short"
+    if duration_sec > 60:
+        return "long_form"
+    return "short"
+
+
 def _fetch_yt_video_comments(video_id, headers):
     api_key = env_clean("YOUTUBE_API_KEY") or env_clean("GOOGLE_API_KEY")
     params = {
         "part": "snippet",
         "videoId": video_id,
-        "maxResults": 8,
+        "maxResults": 10,
         "order": "relevance",
         "textFormat": "plainText",
     }
@@ -219,9 +259,101 @@ def _fetch_yt_video_comments(video_id, headers):
     return comments
 
 
-def collect_youtube_insights(yt_tok, known_yt_ids=None, lookback_days=28, max_videos=25):
+def _compute_yt_summary(videos):
+    total_vids = len(videos)
+    total_views = sum(safe_int(v.get("views")) for v in videos)
+    total_likes = sum(safe_int(v.get("likes")) for v in videos)
+    total_comments = sum(safe_int(v.get("comments")) for v in videos)
+    views_list = [safe_int(v.get("views")) for v in videos]
+
+    by_type = {}
+    by_privacy = {}
+    for v in videos:
+        vtype = v.get("video_type") or "unknown"
+        priv = v.get("privacy") or "unknown"
+        by_privacy[priv] = by_privacy.get(priv, 0) + 1
+
+        bucket = by_type.setdefault(
+            vtype,
+            {"count": 0, "total_views": 0, "total_likes": 0, "total_comments": 0, "views_list": []},
+        )
+        vw = safe_int(v.get("views"))
+        lk = safe_int(v.get("likes"))
+        cm = safe_int(v.get("comments"))
+        bucket["count"] += 1
+        bucket["total_views"] += vw
+        bucket["total_likes"] += lk
+        bucket["total_comments"] += cm
+        bucket["views_list"].append(vw)
+
+    by_type_clean = {}
+    for vtype, b in by_type.items():
+        cnt = max(1, b["count"])
+        by_type_clean[vtype] = {
+            "count": b["count"],
+            "total_views": b["total_views"],
+            "avg_views": round(b["total_views"] / cnt, 1),
+            "median_views": round(median(b["views_list"]), 1) if b["views_list"] else 0,
+            "total_likes": b["total_likes"],
+            "total_comments": b["total_comments"],
+            "avg_like_rate_pct": round((b["total_likes"] / max(1, b["total_views"])) * 100.0, 2)
+            if b["total_views"]
+            else 0.0,
+        }
+
+    ranked = sorted(videos, key=lambda x: safe_int(x.get("views")), reverse=True)
+    top_5 = [
+        {
+            "youtube_video_id": v.get("youtube_video_id", ""),
+            "title": v.get("title", ""),
+            "video_type": v.get("video_type", ""),
+            "published_at": v.get("published_at", ""),
+            "views": safe_int(v.get("views")),
+            "likes": safe_int(v.get("likes")),
+            "comments": safe_int(v.get("comments")),
+            "like_rate_pct": v.get("like_rate_pct", 0.0),
+            "avg_view_percentage": (v.get("analytics_window") or {}).get("avg_view_percentage"),
+        }
+        for v in ranked[:5]
+    ]
+    bottom_5 = [
+        {
+            "youtube_video_id": v.get("youtube_video_id", ""),
+            "title": v.get("title", ""),
+            "video_type": v.get("video_type", ""),
+            "published_at": v.get("published_at", ""),
+            "views": safe_int(v.get("views")),
+            "likes": safe_int(v.get("likes")),
+            "comments": safe_int(v.get("comments")),
+            "like_rate_pct": v.get("like_rate_pct", 0.0),
+            "avg_view_percentage": (v.get("analytics_window") or {}).get("avg_view_percentage"),
+        }
+        for v in list(reversed(ranked[-5:]))
+    ]
+
+    return {
+        "total_videos_analyzed": total_vids,
+        "total_views_sum": total_views,
+        "avg_views_per_video": round(total_views / max(1, total_vids), 1) if total_vids else 0,
+        "median_views_per_video": round(median(views_list), 1) if views_list else 0,
+        "total_likes_sum": total_likes,
+        "total_comments_sum": total_comments,
+        "overall_like_rate_pct": round((total_likes / max(1, total_views)) * 100.0, 2) if total_views else 0.0,
+        "by_video_type": by_type_clean,
+        "by_privacy": by_privacy,
+        "top_5_by_views": top_5,
+        "bottom_5_by_views": bottom_5,
+    }
+
+
+def collect_youtube_insights(yt_tok, known_yt_ids=None, lookback_days=28, max_videos=200):
     if not yt_tok:
-        return {"status": "skipped", "reason": "No YouTube credentials configured for this pair."}
+        return {
+            "status": "missing_credentials",
+            "error": "No YouTube OAuth token JSON configured for this pair in Repo 1 GitHub Secrets.",
+            "videos_fetched": 0,
+            "videos": [],
+        }
 
     access_token = refresh_youtube_access_token(yt_tok)
     headers = {"Authorization": f"Bearer {access_token}"}
@@ -230,6 +362,7 @@ def collect_youtube_insights(yt_tok, known_yt_ids=None, lookback_days=28, max_vi
     channel_info = {}
     uploads_playlist_id = ""
     video_ids = []
+    max_limit = max(1, int(max_videos))
 
     ch_res = requests.get(
         f"{URL_GOOGLE_API}/youtube/v3/channels",
@@ -255,30 +388,43 @@ def collect_youtube_insights(yt_tok, known_yt_ids=None, lookback_days=28, max_vi
                 "total_channel_videos": safe_int(stats.get("videoCount")),
             }
     else:
-        warnings.append(f"channels?mine=true returned {ch_res.status_code} (add youtube.readonly scope)")
+        warnings.append(f"channels?mine=true returned {ch_res.status_code} (add youtube.readonly scope for full playlist)")
 
+    # Paginate uploads playlist so ALL past channel videos/shorts are collected
     if uploads_playlist_id:
-        pl_res = requests.get(
-            f"{URL_GOOGLE_API}/youtube/v3/playlistItems",
-            headers=headers,
-            params={
+        page_token = ""
+        seen_tokens = set()
+        while len(video_ids) < max_limit:
+            params = {
                 "part": "contentDetails",
                 "playlistId": uploads_playlist_id,
-                "maxResults": min(50, max(1, int(max_videos))),
-            },
-            timeout=20,
-        )
-        if pl_res.status_code == 200:
-            for item in pl_res.json().get("items") or []:
+                "maxResults": min(50, max_limit - len(video_ids)),
+            }
+            if page_token:
+                params["pageToken"] = page_token
+            pl_res = requests.get(
+                f"{URL_GOOGLE_API}/youtube/v3/playlistItems",
+                headers=headers,
+                params=params,
+                timeout=20,
+            )
+            if pl_res.status_code != 200:
+                warnings.append(f"playlistItems returned {pl_res.status_code}")
+                break
+            pl_json = pl_res.json()
+            for item in pl_json.get("items") or []:
                 vid = (item.get("contentDetails") or {}).get("videoId")
                 if vid and vid not in video_ids:
                     video_ids.append(vid)
+            next_tok = pl_json.get("nextPageToken") or ""
+            if not next_tok or next_tok in seen_tokens:
+                break
+            seen_tokens.add(next_tok)
+            page_token = next_tok
 
     for kv in known_yt_ids or []:
-        if kv and kv not in video_ids:
+        if kv and kv not in video_ids and len(video_ids) < max_limit:
             video_ids.append(kv)
-
-    video_ids = video_ids[: max(1, int(max_videos))]
 
     videos_map = {}
     for i in range(0, len(video_ids), 50):
@@ -301,15 +447,20 @@ def collect_youtube_insights(yt_tok, known_yt_ids=None, lookback_days=28, max_vi
                 views = safe_int(stats.get("viewCount"))
                 likes = safe_int(stats.get("likeCount"))
                 comm_cnt = safe_int(stats.get("commentCount"))
+                dur_sec = _parse_iso_duration_sec(cdet.get("duration"))
+                tags = (snip.get("tags") or [])[:12]
+                title = snip.get("title", "")
+                vtype = _classify_yt_video_type(title, dur_sec, tags)
                 sample_comments = _fetch_yt_video_comments(vid, headers) if comm_cnt > 0 else []
                 videos_map[vid] = {
                     "youtube_video_id": vid,
-                    "url": f"{URL_YT_WATCH}/shorts/{vid}",
-                    "title": snip.get("title", ""),
+                    "url": f"{URL_YT_WATCH}/shorts/{vid}" if vtype == "short" else f"{URL_YT_WATCH}/watch?v={vid}",
+                    "video_type": vtype,
+                    "title": title,
                     "published_at": snip.get("publishedAt", ""),
                     "privacy": st.get("privacyStatus", ""),
-                    "duration_sec": _parse_iso_duration_sec(cdet.get("duration")),
-                    "tags": (snip.get("tags") or [])[:12],
+                    "duration_sec": dur_sec,
+                    "tags": tags,
                     "views": views,
                     "likes": likes,
                     "comments": comm_cnt,
@@ -320,8 +471,10 @@ def collect_youtube_insights(yt_tok, known_yt_ids=None, lookback_days=28, max_vi
     end_dt = datetime.now(timezone.utc).date()
     start_dt = end_dt - timedelta(days=max(1, int(lookback_days)))
     analytics_summary = {}
+    analytics_lifetime_summary = {}
     retention_available = False
 
+    # Lookback window channel analytics
     an_ch = requests.get(
         f"{URL_YT_ANALYTICS}/v2/reports",
         headers=headers,
@@ -340,6 +493,26 @@ def collect_youtube_insights(yt_tok, known_yt_ids=None, lookback_days=28, max_vi
         rows = an_data.get("rows") or []
         if rows and col_names:
             analytics_summary = dict(zip(col_names, rows[0]))
+
+        # Lifetime channel analytics
+        ch_pub = (channel_info.get("published_at") or "2020-01-01")[:10]
+        an_life = requests.get(
+            f"{URL_YT_ANALYTICS}/v2/reports",
+            headers=headers,
+            params={
+                "ids": "channel==MINE",
+                "startDate": ch_pub,
+                "endDate": end_dt.isoformat(),
+                "metrics": "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained",
+            },
+            timeout=25,
+        )
+        if an_life.status_code == 200:
+            ld = an_life.json()
+            l_cols = [c.get("name") for c in (ld.get("columnHeaders") or [])]
+            l_rows = ld.get("rows") or []
+            if l_rows and l_cols:
+                analytics_lifetime_summary = dict(zip(l_cols, l_rows[0]))
     else:
         warnings.append(f"YouTube Analytics API unavailable ({an_ch.status_code} - needs yt-analytics.readonly scope)")
 
@@ -353,7 +526,7 @@ def collect_youtube_insights(yt_tok, known_yt_ids=None, lookback_days=28, max_vi
             "dimensions": "video",
             "metrics": "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained",
             "sort": "-views",
-            "maxResults": min(50, max(1, int(max_videos))),
+            "maxResults": min(200, max_limit),
         },
         timeout=25,
     )
@@ -382,32 +555,44 @@ def collect_youtube_insights(yt_tok, known_yt_ids=None, lookback_days=28, max_vi
         if vid not in video_ids:
             ordered_videos.append(vobj)
 
+    computed_summary = _compute_yt_summary(ordered_videos)
+
     return {
         "status": "ok",
         "lookback_days": int(lookback_days),
         "retention_data_available": retention_available,
         "channel": channel_info,
         "analytics_window_summary": analytics_summary,
+        "analytics_lifetime_summary": analytics_lifetime_summary,
+        "computed_summary": computed_summary,
         "videos_fetched": len(ordered_videos),
         "videos": ordered_videos,
         "warnings": warnings,
     }
 
 
-def _fetch_ig_media_insights(graph_base, media_id, access_token):
-    primary_metrics = [
-        "views",
-        "reach",
-        "saved",
-        "shares",
-        "likes",
-        "comments",
-        "ig_reels_avg_watch_time",
-        "ig_reels_video_view_total_time",
-    ]
+def _fetch_ig_media_insights(graph_base, media_id, media_product_type, access_token):
+    prod = str(media_product_type or "REELS").upper()
+    if prod == "REELS":
+        metric_list = [
+            "views",
+            "reach",
+            "saved",
+            "shares",
+            "likes",
+            "comments",
+            "ig_reels_avg_watch_time",
+            "ig_reels_video_view_total_time",
+        ]
+    elif prod == "STORY":
+        metric_list = ["views", "reach", "shares", "replies"]
+    else:
+        # FEED (IMAGE, VIDEO, CAROUSEL_ALBUM) — avoid Reels-only watch-time metrics that trigger 400
+        metric_list = ["views", "reach", "saved", "shares", "likes", "comments"]
+
     r = requests.get(
         f"{graph_base}/{media_id}/insights",
-        params={"metric": ",".join(primary_metrics), "access_token": access_token},
+        params={"metric": ",".join(metric_list), "access_token": access_token},
         timeout=20,
     )
     metrics_out = {}
@@ -419,7 +604,7 @@ def _fetch_ig_media_insights(graph_base, media_id, access_token):
                 metrics_out[name] = vals[0].get("value")
         return metrics_out
 
-    for single in ("views", "reach", "saved", "shares", "ig_reels_avg_watch_time", "ig_reels_video_view_total_time"):
+    for single in metric_list:
         sr = requests.get(
             f"{graph_base}/{media_id}/insights",
             params={"metric": single, "access_token": access_token},
@@ -437,7 +622,7 @@ def _fetch_ig_media_insights(graph_base, media_id, access_token):
 def _fetch_ig_media_comments(graph_base, media_id, access_token):
     r = requests.get(
         f"{graph_base}/{media_id}/comments",
-        params={"fields": "text", "limit": 8, "access_token": access_token},
+        params={"fields": "text", "limit": 10, "access_token": access_token},
         timeout=12,
     )
     if r.status_code != 200:
@@ -450,14 +635,129 @@ def _fetch_ig_media_comments(graph_base, media_id, access_token):
     return out
 
 
-def collect_instagram_insights(ig_user_id, ig_access_token, lookback_days=28, max_videos=25):
+def _compute_ig_summary(media_list):
+    total_items = len(media_list)
+    total_views = sum(safe_int(m.get("views")) for m in media_list)
+    total_reach = sum(safe_int(m.get("reach")) for m in media_list)
+    total_likes = sum(safe_int(m.get("likes")) for m in media_list)
+    total_comments = sum(safe_int(m.get("comments")) for m in media_list)
+    total_shares = sum(safe_int(m.get("shares")) for m in media_list)
+    total_saved = sum(safe_int(m.get("saved")) for m in media_list)
+
+    watch_vals = [safe_float(m.get("avg_watch_time_sec")) for m in media_list if safe_float(m.get("avg_watch_time_sec")) > 0]
+    views_list = [safe_int(m.get("views")) for m in media_list]
+
+    by_format = {}
+    for m in media_list:
+        fmt = f"{m.get('media_product_type') or 'UNKNOWN'}:{m.get('media_type') or 'UNKNOWN'}"
+        b = by_format.setdefault(
+            fmt,
+            {
+                "count": 0,
+                "total_views": 0,
+                "total_reach": 0,
+                "total_likes": 0,
+                "total_comments": 0,
+                "total_shares": 0,
+                "total_saved": 0,
+                "watch_times": [],
+            },
+        )
+        b["count"] += 1
+        b["total_views"] += safe_int(m.get("views"))
+        b["total_reach"] += safe_int(m.get("reach"))
+        b["total_likes"] += safe_int(m.get("likes"))
+        b["total_comments"] += safe_int(m.get("comments"))
+        b["total_shares"] += safe_int(m.get("shares"))
+        b["total_saved"] += safe_int(m.get("saved"))
+        if safe_float(m.get("avg_watch_time_sec")) > 0:
+            b["watch_times"].append(safe_float(m.get("avg_watch_time_sec")))
+
+    by_format_clean = {}
+    for fmt, b in by_format.items():
+        denom = max(1, b["total_reach"] or b["total_views"])
+        by_format_clean[fmt] = {
+            "count": b["count"],
+            "total_views": b["total_views"],
+            "avg_views": round(b["total_views"] / max(1, b["count"]), 1),
+            "total_reach": b["total_reach"],
+            "total_likes": b["total_likes"],
+            "total_comments": b["total_comments"],
+            "total_shares": b["total_shares"],
+            "total_saved": b["total_saved"],
+            "save_rate_pct": round((b["total_saved"] / denom) * 100.0, 2) if (b["total_reach"] or b["total_views"]) else 0.0,
+            "share_rate_pct": round((b["total_shares"] / denom) * 100.0, 2) if (b["total_reach"] or b["total_views"]) else 0.0,
+            "avg_watch_time_sec": round(sum(b["watch_times"]) / len(b["watch_times"]), 2) if b["watch_times"] else 0.0,
+        }
+
+    ranked = sorted(media_list, key=lambda x: safe_int(x.get("views") or x.get("reach")), reverse=True)
+    top_5 = [
+        {
+            "instagram_media_id": m.get("instagram_media_id", ""),
+            "permalink": m.get("permalink", ""),
+            "format": f"{m.get('media_product_type', '')}:{m.get('media_type', '')}",
+            "timestamp": m.get("timestamp", ""),
+            "caption_preview": str(m.get("caption") or "")[:90],
+            "views": safe_int(m.get("views")),
+            "reach": safe_int(m.get("reach")),
+            "likes": safe_int(m.get("likes")),
+            "shares": safe_int(m.get("shares")),
+            "saved": safe_int(m.get("saved")),
+            "avg_watch_time_sec": m.get("avg_watch_time_sec", 0.0),
+        }
+        for m in ranked[:5]
+    ]
+    bottom_5 = [
+        {
+            "instagram_media_id": m.get("instagram_media_id", ""),
+            "permalink": m.get("permalink", ""),
+            "format": f"{m.get('media_product_type', '')}:{m.get('media_type', '')}",
+            "timestamp": m.get("timestamp", ""),
+            "caption_preview": str(m.get("caption") or "")[:90],
+            "views": safe_int(m.get("views")),
+            "reach": safe_int(m.get("reach")),
+            "likes": safe_int(m.get("likes")),
+            "shares": safe_int(m.get("shares")),
+            "saved": safe_int(m.get("saved")),
+            "avg_watch_time_sec": m.get("avg_watch_time_sec", 0.0),
+        }
+        for m in list(reversed(ranked[-5:]))
+    ]
+
+    denom_all = max(1, total_reach or total_views)
+    return {
+        "total_media_analyzed": total_items,
+        "total_views_sum": total_views,
+        "avg_views_per_post": round(total_views / max(1, total_items), 1) if total_items else 0,
+        "median_views_per_post": round(median(views_list), 1) if views_list else 0,
+        "total_reach_sum": total_reach,
+        "total_likes_sum": total_likes,
+        "total_comments_sum": total_comments,
+        "total_shares_sum": total_shares,
+        "total_saved_sum": total_saved,
+        "overall_save_rate_pct": round((total_saved / denom_all) * 100.0, 2) if (total_reach or total_views) else 0.0,
+        "overall_share_rate_pct": round((total_shares / denom_all) * 100.0, 2) if (total_reach or total_views) else 0.0,
+        "overall_avg_watch_time_sec": round(sum(watch_vals) / len(watch_vals), 2) if watch_vals else 0.0,
+        "by_media_format": by_format_clean,
+        "top_5_by_views": top_5,
+        "bottom_5_by_views": bottom_5,
+    }
+
+
+def collect_instagram_insights(ig_user_id, ig_access_token, lookback_days=28, max_videos=200):
     if not ig_user_id or not ig_access_token:
-        return {"status": "skipped", "reason": "No Instagram credentials configured for this pair."}
+        return {
+            "status": "missing_credentials",
+            "error": "No Instagram User ID or Access Token configured for this pair in Repo 1 GitHub Secrets.",
+            "media_fetched": 0,
+            "media": [],
+        }
 
     is_ig_login = ig_access_token.startswith("IG")
     graph_host = URL_IG_GRAPH if is_ig_login else URL_FB_GRAPH
     graph_base = f"{graph_host}/{IG_API_VERSION}"
     warnings = []
+    max_limit = max(1, int(max_videos))
 
     account_info = {"ig_user_id": ig_user_id}
     prof_res = requests.get(
@@ -504,23 +804,34 @@ def collect_instagram_insights(ig_user_id, ig_access_token, lookback_days=28, ma
     else:
         warnings.append(f"Instagram account-level insights skipped ({acct_in_res.status_code})")
 
-    media_res = requests.get(
-        f"{graph_base}/{ig_user_id}/media",
-        params={
-            "fields": "id,caption,media_type,media_product_type,permalink,timestamp,like_count,comments_count",
-            "limit": min(50, max(1, int(max_videos))),
-            "access_token": ig_access_token,
-        },
-        timeout=25,
-    )
-    if media_res.status_code != 200:
-        raise RuntimeError(f"Instagram media list failed ({media_res.status_code}): {media_res.text[:260]}")
+    # Paginate /{ig_user_id}/media to fetch ALL past Reels, Videos, Carousels & Image posts
+    media_items = []
+    next_url = f"{graph_base}/{ig_user_id}/media"
+    next_params = {
+        "fields": "id,caption,media_type,media_product_type,permalink,timestamp,like_count,comments_count",
+        "limit": min(50, max_limit),
+        "access_token": ig_access_token,
+    }
+    seen_pages = set()
+    while next_url and len(media_items) < max_limit:
+        if next_url in seen_pages:
+            break
+        seen_pages.add(next_url)
+        media_res = requests.get(next_url, params=next_params, timeout=25)
+        if media_res.status_code != 200:
+            raise RuntimeError(f"Instagram media list failed ({media_res.status_code}): {media_res.text[:260]}")
+        m_json = media_res.json()
+        for item in m_json.get("data") or []:
+            if len(media_items) < max_limit:
+                media_items.append(item)
+        next_url = ((m_json.get("paging") or {}).get("next")) or ""
+        next_params = None  # paging.next already embeds query params + access_token
 
-    media_items = media_res.json().get("data") or []
     reels_out = []
     for m in media_items:
         mid = m.get("id", "")
-        ins = _fetch_ig_media_insights(graph_base, mid, ig_access_token) if mid else {}
+        prod_type = m.get("media_product_type", "")
+        ins = _fetch_ig_media_insights(graph_base, mid, prod_type, ig_access_token) if mid else {}
         avg_watch_ms = safe_int(ins.get("ig_reels_avg_watch_time"))
         total_watch_ms = safe_int(ins.get("ig_reels_video_view_total_time"))
         views = safe_int(ins.get("views"))
@@ -536,7 +847,7 @@ def collect_instagram_insights(ig_user_id, ig_access_token, lookback_days=28, ma
             "instagram_media_id": mid,
             "permalink": m.get("permalink", ""),
             "media_type": m.get("media_type", ""),
-            "media_product_type": m.get("media_product_type", ""),
+            "media_product_type": prod_type,
             "timestamp": m.get("timestamp", ""),
             "caption": str(m.get("caption") or "")[:260],
             "views": views,
@@ -552,11 +863,14 @@ def collect_instagram_insights(ig_user_id, ig_access_token, lookback_days=28, ma
             "viewer_comments": sample_comments,
         })
 
+    computed_summary = _compute_ig_summary(reels_out)
+
     return {
         "status": "ok",
         "lookback_days": int(lookback_days),
         "account": account_info,
         "account_window_summary": account_window,
+        "computed_summary": computed_summary,
         "media_fetched": len(reels_out),
         "media": reels_out,
         "warnings": warnings,
@@ -564,39 +878,58 @@ def collect_instagram_insights(ig_user_id, ig_access_token, lookback_days=28, ma
 
 
 def enrich_with_pravaah_metadata(state, channel_pair, yt_report, ig_report):
-    store_room = (state.get("store_room") or {}).get(channel_pair) or []
-    queues = (state.get("prompt_queues") or {}).get(channel_pair) or []
-    prompt_by_id = {q.get("prompt_id"): q for q in queues if isinstance(q, dict) and q.get("prompt_id")}
-
     by_yt_id = {}
     by_ig_id = {}
     by_title = {}
 
-    for item in store_room:
-        if not isinstance(item, dict):
-            continue
-        pid = item.get("prompt_id") or ""
-        p_spec = prompt_by_id.get(pid) or {}
-        meta = {
-            "video_id": item.get("video_id", ""),
-            "prompt_id": pid,
-            "concept_title": item.get("concept_title") or p_spec.get("concept_title") or "",
-            "director_notes": item.get("director_notes") or item.get("archetype") or "",
-            "duration_sec": item.get("duration_sec", 0),
-            "on_screen_hook": p_spec.get("on_screen_hook", ""),
-            "audio_style": (p_spec.get("audio_spec") or {}).get("style", ""),
-            "scale_or_bpm": (p_spec.get("audio_spec") or {}).get("scale_or_bpm", ""),
-        }
-        plats = item.get("platforms") if isinstance(item.get("platforms"), dict) else {}
-        yt_id = (plats.get("youtube") or {}).get("youtube_video_id")
-        ig_id = (plats.get("instagram") or {}).get("instagram_media_id")
-        if yt_id:
-            by_yt_id[yt_id] = meta
-        if ig_id:
-            by_ig_id[ig_id] = meta
-        norm_t = re.sub(r"[^a-z0-9]+", " ", meta["concept_title"].lower()).strip()
-        if norm_t:
-            by_title[norm_t] = meta
+    if channel_pair == "pair2":
+        bouncy_list = state.get("bouncy_history") or []
+        for item in bouncy_list:
+            if not isinstance(item, dict):
+                continue
+            meta = {
+                "video_id": item.get("id", ""),
+                "signature": item.get("signature", ""),
+                "concept_title": item.get("title") or item.get("signature") or "",
+                "cli_command": item.get("cli_command", ""),
+            }
+            if item.get("yt_video_id"):
+                by_yt_id[item["yt_video_id"]] = meta
+            if item.get("ig_media_id"):
+                by_ig_id[item["ig_media_id"]] = meta
+            norm_t = re.sub(r"[^a-z0-9]+", " ", meta["concept_title"].lower()).strip()
+            if norm_t:
+                by_title[norm_t] = meta
+    else:
+        store_room = (state.get("store_room") or {}).get(channel_pair) or []
+        queues = (state.get("prompt_queues") or {}).get(channel_pair) or []
+        prompt_by_id = {q.get("prompt_id"): q for q in queues if isinstance(q, dict) and q.get("prompt_id")}
+
+        for item in store_room:
+            if not isinstance(item, dict):
+                continue
+            pid = item.get("prompt_id") or ""
+            p_spec = prompt_by_id.get(pid) or {}
+            meta = {
+                "video_id": item.get("video_id", ""),
+                "prompt_id": pid,
+                "concept_title": item.get("concept_title") or p_spec.get("concept_title") or "",
+                "director_notes": item.get("director_notes") or item.get("archetype") or "",
+                "duration_sec": item.get("duration_sec", 0),
+                "on_screen_hook": p_spec.get("on_screen_hook", ""),
+                "audio_style": (p_spec.get("audio_spec") or {}).get("style", ""),
+                "scale_or_bpm": (p_spec.get("audio_spec") or {}).get("scale_or_bpm", ""),
+            }
+            plats = item.get("platforms") if isinstance(item.get("platforms"), dict) else {}
+            yt_id = (plats.get("youtube") or {}).get("youtube_video_id")
+            ig_id = (plats.get("instagram") or {}).get("instagram_media_id")
+            if yt_id:
+                by_yt_id[yt_id] = meta
+            if ig_id:
+                by_ig_id[ig_id] = meta
+            norm_t = re.sub(r"[^a-z0-9]+", " ", meta["concept_title"].lower()).strip()
+            if norm_t:
+                by_title[norm_t] = meta
 
     for v in (yt_report.get("videos") or []):
         vid = v.get("youtube_video_id")
@@ -621,44 +954,116 @@ def enrich_with_pravaah_metadata(state, channel_pair, yt_report, ig_report):
                     break
 
 
+def _build_llm_digest(yt_data, ig_data):
+    """Builds a compact, un-truncated digest of ALL videos/reels so Gemini never sees chopped JSON."""
+    yt_compact = {
+        "status": yt_data.get("status"),
+        "error": yt_data.get("error"),
+        "retention_data_available": yt_data.get("retention_data_available"),
+        "channel": yt_data.get("channel"),
+        "analytics_window_summary": yt_data.get("analytics_window_summary"),
+        "analytics_lifetime_summary": yt_data.get("analytics_lifetime_summary"),
+        "computed_summary": yt_data.get("computed_summary"),
+        "warnings": yt_data.get("warnings"),
+        "all_videos": [
+            {
+                "id": v.get("youtube_video_id"),
+                "type": v.get("video_type"),
+                "title": v.get("title"),
+                "pub": str(v.get("published_at") or "")[:10],
+                "dur_s": v.get("duration_sec"),
+                "views": v.get("views"),
+                "likes": v.get("likes"),
+                "comm": v.get("comments"),
+                "like_pct": v.get("like_rate_pct"),
+                "ret_pct": (v.get("analytics_window") or {}).get("avg_view_percentage"),
+                "avg_dur_s": (v.get("analytics_window") or {}).get("avg_view_duration_sec"),
+                "shares": (v.get("analytics_window") or {}).get("shares"),
+                "subs": (v.get("analytics_window") or {}).get("subscribers_gained"),
+                "meta": (v.get("pravaah_meta") or {}).get("signature") or (v.get("pravaah_meta") or {}).get("director_notes") or "",
+                "comments_sample": v.get("viewer_comments") or [],
+            }
+            for v in (yt_data.get("videos") or [])
+        ],
+    }
+
+    ig_compact = {
+        "status": ig_data.get("status"),
+        "error": ig_data.get("error"),
+        "account": ig_data.get("account"),
+        "account_window_summary": ig_data.get("account_window_summary"),
+        "computed_summary": ig_data.get("computed_summary"),
+        "warnings": ig_data.get("warnings"),
+        "all_media": [
+            {
+                "id": m.get("instagram_media_id"),
+                "fmt": f"{m.get('media_product_type')}:{m.get('media_type')}",
+                "pub": str(m.get("timestamp") or "")[:10],
+                "caption": str(m.get("caption") or "")[:90],
+                "views": m.get("views"),
+                "reach": m.get("reach"),
+                "likes": m.get("likes"),
+                "comm": m.get("comments"),
+                "shares": m.get("shares"),
+                "saved": m.get("saved"),
+                "save_pct": m.get("save_rate_pct"),
+                "share_pct": m.get("share_rate_pct"),
+                "avg_watch_s": m.get("avg_watch_time_sec"),
+                "meta": (m.get("pravaah_meta") or {}).get("signature") or (m.get("pravaah_meta") or {}).get("director_notes") or "",
+                "comments_sample": m.get("viewer_comments") or [],
+            }
+            for m in (ig_data.get("media") or [])
+        ],
+    }
+    return yt_compact, ig_compact
+
+
 def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note=""):
-    """Uses Gemini to derive deep cause-and-effect observations beyond raw numbers."""
+    """Uses Gemini to derive strictly grounded, truthful cause-and-effect observations."""
+    yt_digest, ig_digest = _build_llm_digest(yt_data, ig_data)
+    pair_label = (
+        "Pair 1 (Pravaah procedural physics/geometry ASMR loops)"
+        if channel_pair == "pair1"
+        else ("Pair 2 (Bouncy 3D harmonic particle-sheet wave & polyphonic ASMR)" if channel_pair == "pair2" else channel_pair)
+    )
+
     prompt = f"""
 You are Pravaah's Chief Growth Analyst & Content Scientist.
-Analyze the complete YouTube Shorts and Instagram Reels performance data below for channel pair "{channel_pair}".
-DO NOT just recite raw numbers back—derive **meaningful, actionable cause-and-effect observations** explaining *why* certain videos held attention, got saved/shared, or stalled, what viewer comments reveal, and exact creative changes for the next batch of videos.
+Analyze the COMPLETE YouTube and Instagram performance dataset below for "{pair_label}".
 
 OPTIONAL FOCUS NOTE: {note}
 
-YOUTUBE DATA:
-{json.dumps(yt_data, ensure_ascii=False)[:7500]}
+YOUTUBE COMPLETE DATASET:
+{json.dumps(yt_digest, ensure_ascii=False)}
 
-INSTAGRAM DATA:
-{json.dumps(ig_data, ensure_ascii=False)[:7500]}
+INSTAGRAM COMPLETE DATASET:
+{json.dumps(ig_digest, ensure_ascii=False)}
 
-CRITICAL INTEGRITY RULE:
-- If `retention_data_available` is false or a metric is 0 due to missing API scope/new post age, state that honestly and base your diagnosis on the available watch-time, reach, save-rate, share-rate, duration, hook wording, and visual/audio metadata. Never invent fake retention percentages.
+STRICT TRUTHFULNESS & ANTI-HALLUCINATION RULES:
+1. Every single number you cite MUST come verbatim from `computed_summary`, `channel`/`account`, or `all_videos`/`all_media` above. NEVER invent, estimate, or round up numbers that are not in the JSON.
+2. If `status` is `missing_credentials` or `failed`, or if `retention_data_available` is `false`, state that explicitly and honestly. Do NOT fabricate retention percentages or missing platform stats.
+3. Cover ALL content formats present on the channel (`short` vs `long_form` on YouTube; `REELS`, `FEED:VIDEO`, `FEED:CAROUSEL_ALBUM`, `FEED:IMAGE` on Instagram).
 
 Return ONLY valid JSON matching this exact schema:
 {{
-  "executive_diagnosis": "3-4 plain-English sentences explaining what is actually working, what is underperforming, and the #1 bottleneck right now",
-  "cross_platform_gap": "Specific insight comparing how the exact same loops perform on YouTube Shorts vs Instagram Reels (e.g. packaging, duration, hook, or hashtag sensitivity)",
+  "executive_diagnosis": "3-4 plain-English sentences citing exact numbers from computed_summary explaining what is working, what is underperforming, and the #1 bottleneck",
+  "cross_platform_gap": "Specific comparison using exact numbers between YouTube and Instagram performance across formats",
   "per_video_autopsies": [
     {{
-      "title_or_id": "Video title or ID",
+      "title_or_id": "Exact video title or ID",
       "verdict": "winner | promising | stalled",
-      "root_cause": "Specific creative/hook/audio/duration reason why it performed this way",
+      "root_cause": "Specific creative/hook/audio/duration reason grounded in its exact metrics",
       "actionable_fix": "Concrete tweak for future videos"
     }}
   ],
-  "winning_formulas": ["Specific visual + audio + hook patterns to double down on"],
-  "kill_list": ["Specific visual styles, hook phrasing, or durations to stop making"],
-  "next_trend_analyzer_directive": "One dense, concrete instruction sentence that will be injected directly into trend-analyzer.yml on the next run",
-  "whatsapp_brief_for_dk": "2-3 crisp, casual sentences summarizing the real strategic takeaways (not just raw counts) for DK"
+  "winning_formulas": ["Specific visual + audio + hook patterns proven by top performers"],
+  "kill_list": ["Specific visual styles, hook phrasing, or durations proven weak by bottom performers"],
+  "next_trend_analyzer_directive": "One dense, concrete instruction sentence to feed into future content generation",
+  "whatsapp_brief_for_dk": "3-4 crisp, candid sentences with exact verified stats summarizing the real truth for DK"
 }}
 """
     try:
-        return engine.generate_json(prompt, use_search=False, temperature=0.4, timeout=130)
+        return engine.generate_json(prompt, use_search=False, temperature=0.2, timeout=130)
     except Exception as e:
         return {
             "executive_diagnosis": f"Raw metrics collected successfully; automated Gemini synthesis skipped ({str(e)[:120]}).",
@@ -677,20 +1082,30 @@ def fetch_brain_state(worker_url):
 
 def notify_brain_callback(worker_url, callback_secret, payload):
     if not worker_url:
-        print("[Callback] PRAVAAH_WORKER_URL not set; skipping Brain callback.", flush=True)
-        return
+        raise RuntimeError("PRAVAAH_WORKER_URL is not set; cannot deliver insights to Worker.")
+    secret = str(callback_secret or "").strip()
+    print(
+        f"[Callback] Posting to {worker_url.rstrip('/')}/callback | secret_configured={bool(secret)} (len={len(secret)})",
+        flush=True,
+    )
     headers = {"Content-Type": "application/json"}
-    if callback_secret:
-        headers["X-Pravaah-Secret"] = callback_secret
+    if secret:
+        headers["X-Pravaah-Secret"] = secret
+        headers["Authorization"] = f"Bearer {secret}"
     r = requests.post(f"{worker_url.rstrip('/')}/callback", headers=headers, json=payload, timeout=75)
     print(f"[Callback] Worker /callback status={r.status_code} body={r.text[:320]}", flush=True)
+    if r.status_code >= 400:
+        raise RuntimeError(
+            f"Worker /callback rejected payload with HTTP {r.status_code}: {r.text[:240]}. "
+            f"Verify PRAVAAH_CALLBACK_SECRET in Repo 1 GitHub Secrets matches Cloudflare Worker PRAVAAH_CALLBACK_SECRET."
+        )
 
 
 def main():
     parser = argparse.ArgumentParser(description="Pravaah Deep Multi-Channel Video Insights & Strategic Analyzer")
     parser.add_argument("--channel-pair", default=os.getenv("INPUT_CHANNEL_PAIR", "all"))
     parser.add_argument("--lookback-days", type=int, default=int(os.getenv("INPUT_LOOKBACK_DAYS") or "28"))
-    parser.add_argument("--max-videos", type=int, default=int(os.getenv("INPUT_MAX_VIDEOS") or "25"))
+    parser.add_argument("--max-videos", type=int, default=int(os.getenv("INPUT_MAX_VIDEOS") or "200"))
     parser.add_argument("--note", default=os.getenv("INPUT_NOTE", ""))
     args = parser.parse_args()
 
@@ -711,13 +1126,20 @@ def main():
 
         for pair in target_pairs:
             creds = get_pair_credentials(pair)
-            store_room = (state.get("store_room") or {}).get(pair) or []
-            known_yt_ids = [
-                ((v.get("platforms") or {}).get("youtube") or {}).get("youtube_video_id")
-                for v in store_room
-                if isinstance(v, dict)
-            ]
-            known_yt_ids = [x for x in known_yt_ids if x]
+
+            # Gather known YT IDs from store_room (pair1) OR bouncy_history (pair2)
+            known_yt_ids = []
+            if pair == "pair2":
+                for b in state.get("bouncy_history") or []:
+                    if isinstance(b, dict) and b.get("yt_video_id"):
+                        known_yt_ids.append(b["yt_video_id"])
+            else:
+                store_room = (state.get("store_room") or {}).get(pair) or []
+                for v in store_room:
+                    if isinstance(v, dict):
+                        yid = ((v.get("platforms") or {}).get("youtube") or {}).get("youtube_video_id")
+                        if yid:
+                            known_yt_ids.append(yid)
 
             try:
                 yt_data = collect_youtube_insights(
@@ -727,7 +1149,7 @@ def main():
                     max_videos=args.max_videos,
                 )
             except Exception as yt_err:
-                yt_data = {"status": "failed", "error": str(yt_err)}
+                yt_data = {"status": "failed", "error": str(yt_err), "videos_fetched": 0, "videos": []}
                 print(f"[Insights YT ERROR] ({pair}) {yt_err}", file=sys.stderr, flush=True)
 
             try:
@@ -738,7 +1160,7 @@ def main():
                     max_videos=args.max_videos,
                 )
             except Exception as ig_err:
-                ig_data = {"status": "failed", "error": str(ig_err)}
+                ig_data = {"status": "failed", "error": str(ig_err), "media_fetched": 0, "media": []}
                 print(f"[Insights IG ERROR] ({pair}) {ig_err}", file=sys.stderr, flush=True)
 
             if yt_data.get("status") == "ok" or ig_data.get("status") == "ok":
@@ -769,6 +1191,7 @@ def main():
             "requested_channel_pair": args.channel_pair,
             "analyzed_pairs": target_pairs,
             "lookback_days": args.lookback_days,
+            "max_videos": args.max_videos,
             "note": args.note,
             "collected_at_utc": datetime.now(timezone.utc).isoformat(),
             "pairs": pairs_report,
