@@ -36,11 +36,6 @@
       "favicon": "./assets/favicon.png",
       "bundler": "metro"
     },
-    "extra": {
-      "eas": {
-        "projectId": "5fcf4b46-7818-4ed0-aef3-e1cded4a97f3"
-      }
-    },
     "plugins": [
       "expo-router",
       "expo-background-task",
@@ -60,6 +55,17 @@
         }
       ],
       "expo-font"
-    ]
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "9859b705-4903-466a-a23b-a790e9a407a9"
+      }
+    },
+    "owner": "dkachangal"
   }
 }
