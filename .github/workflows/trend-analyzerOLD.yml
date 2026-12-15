@@ -1,4 +1,4 @@
-name: Pravaah Trend Analyzer & Prompt Generator
+name: Pravaah Trend Analyzer & Prompt Generator OLD
 
 on:
   workflow_dispatch:
