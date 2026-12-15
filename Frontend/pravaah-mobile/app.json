@@ -2,31 +2,64 @@
   "expo": {
     "name": "Pravaah",
     "slug": "pravaah",
-    "version": "1.0.0",
+    "scheme": "pravaah",
+    "version": "2.0.0",
     "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#00042E",
     "icon": "./assets/icon.png",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#075B38"
+      "backgroundColor": "#00042E"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.dkachangal.pravaah"
     },
     "android": {
       "package": "com.dkachangal.pravaah",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
-        "backgroundImage": "./assets/icon.png",
-        "monochromeImage": "./assets/icon.png",
-        "backgroundColor": "#075B38"
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png",
+        "backgroundColor": "#00042E"
       },
-      "edgeToEdgeEnabled": true
+      "edgeToEdgeEnabled": true,
+      "permissions": [
+        "POST_NOTIFICATIONS",
+        "RECEIVE_BOOT_COMPLETED",
+        "VIBRATE"
+      ]
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
     },
     "extra": {
       "eas": {
         "projectId": "5fcf4b46-7818-4ed0-aef3-e1cded4a97f3"
       }
-    }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-background-task",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#00042E",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 260
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#FFC93C",
+          "defaultChannel": "pravaah-alerts"
+        }
+      ],
+      "expo-font"
+    ]
   }
 }
