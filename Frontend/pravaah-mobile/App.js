@@ -1,18 +1,17 @@
 /**
- * Pravaah — Direct Line
- * A quiet, classy chat client for the Pravaah worker.
+ * Pravaah — Direct Line v2.1
+ * Sleek, single-flight command & chat client for the Pravaah Dual-Repo Brain Worker.
  *
- * Endpoints (unchanged):
- *   POST WAKE_URL   { source: "whatsapp", text }
- *   GET  STATE_URL  -> { recent_chat, store_room, prompt_queues, calendar, consciousness, latest_insights, ... }
+ * Endpoints:
+ *   POST ${BASE_URL}/chat   { source: "app", text }   (Header: X-Pravaah-Secret)
+ *   GET  ${BASE_URL}/state                            (Header: X-Pravaah-Secret)
  *
- * Dependencies already in your project:
+ * Dependencies (already installed):
  *   react-native, expo-status-bar, react-native-safe-area-context,
  *   @react-native-async-storage/async-storage, expo-haptics
  *
- * OPTIONAL (for the light notification bell):
- *   npx expo install expo-notifications
- *   The app runs fine without it; notifications simply stay off.
+ * Optional:
+ *   expo-notifications (safely ignored if not installed)
  */
 import React, {
   useState,
@@ -51,7 +50,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Haptics from "expo-haptics";
 
 /* ────────────────────────────────────────────────────────────────────────── */
-/*  Optional notifications (safe if the package is not installed)             */
+/*  Optional notifications (safe if not installed)                            */
 /* ────────────────────────────────────────────────────────────────────────── */
 
 let Notifications = null;
@@ -68,7 +67,6 @@ if (Notifications && Platform.OS !== "web") {
   try {
     Notifications.setNotificationHandler({
       handleNotification: async () => ({
-        // we only ever schedule while the app is in the background, so this is just a safety net
         shouldShowAlert: false,
         shouldShowBanner: false,
         shouldShowList: false,
@@ -104,7 +102,9 @@ async function ensureNotifPermission() {
 async function fireMessageNotification(texts) {
   if (!Notifications || Platform.OS === "web" || !texts.length) return;
   try {
-    const last = String(texts[texts.length - 1] || "").replace(/\s+/g, " ").trim();
+    const last = String(texts[texts.length - 1] || "")
+      .replace(/\s+/g, " ")
+      .trim();
     const body = last.length > 160 ? `${last.slice(0, 157)}…` : last;
     await Notifications.scheduleNotificationAsync({
       content: {
@@ -126,142 +126,178 @@ async function clearDeliveredNotifications() {
 }
 
 /* ────────────────────────────────────────────────────────────────────────── */
-/*  Config                                                                    */
+/*  Config & Storage Keys                                                     */
 /* ────────────────────────────────────────────────────────────────────────── */
 
-const WAKE_URL = "https://empty-sea-870b.kachangaldivyansh8.workers.dev/wake";
-const STATE_URL = "https://empty-sea-870b.kachangaldivyansh8.workers.dev/state";
+const DEFAULT_BASE_URL =
+  "https://delicate-shadow-2b2d.dkaivideosautomation.workers.dev";
+const DEFAULT_SECRET = "pravaah_cb_98a7f6e5d4c3b2a1";
 
-// Same keys as before, so existing chat history carries over.
 const KEY_MESSAGES = "@pravaah_chat_messages_v1";
 const KEY_LAST_READ = "@pravaah_last_read_ts_v1";
 const KEY_THEME = "@pravaah_theme_pref_v1";
 const KEY_CLEARED = "@pravaah_cleared_at_v1";
 const KEY_INSIGHTS = "@pravaah_insights_snap_v1";
+const KEY_CONFIG = "@pravaah_worker_config_v1";
 
 const MAX_MESSAGES = 600;
-const MAX_STORE_CHARS = 1500000; // keep well under Android's 2MB row limit
-const POLL_MS = 25000;
-const WAKE_TIMEOUT_MS = 60000;
-const STATE_TIMEOUT_MS = 20000;
+const MAX_STORE_CHARS = 1500000;
+
+// Adaptive polling & single-flight guards
+const ACTIVE_POLL_MS = 120000; // 2min when a GitHub action or queued task is running
+const IDLE_POLL_MS = 180000; // 3m when completely idle
+const MIN_SYNC_GAP_MS = 10000; // Minimum 10s between automatic /state calls
+const POST_CHAT_SETTLE_MS = 3500; // Let Worker KV writes settle after /chat
+const CHAT_TIMEOUT_MS = 90000; // 90s ceiling for Gemini + GitHub dispatch
+const STATE_TIMEOUT_MS = 45000;
+const POLL_MS = 1200000;  // increased a 0
+
 const MATCH_WINDOW_MS = 10 * 60 * 1000;
 const GROUP_GAP_MS = 5 * 60 * 1000;
 const FRESH_MS = 1500;
 const DRIVE_TARGET = 5;
-const AWAITING_INSIGHTS_MAX_MS = 90000;
+const AWAITING_INSIGHTS_MAX_MS = 120000;
 
-// If you ever see a double gap above the keyboard on Android, change "padding" to undefined for Android.
 const KEYBOARD_BEHAVIOR = "padding";
 
-// const QUICK_PROMPTS = [
-//   { label: "Wake check", text: "Wake check" },
-//   { label: "Publish next", text: "Publish next" },
-//   { label: "Pull insights", text: "Pull insights" },
-//   { label: "Stockpile status", text: "Stockpile status" },
-// ];
-
 const QUICK_PROMPTS = [
-  { icon: "", label: "🛑Cancel", text: "Cancel" },
-  { icon: "", label: "🚀Publish next", text: "Publish next" },
-  { icon: "", label: "⚡Wake check", text: "Wake check" },
-  { icon: "", label: "📊Pull insights", text: "Pull insights" },
-  { icon: "", label: "📦Stockpile status", text: "Stockpile status" },
+  { label: "⚡ Wake check", text: "Wake check" },
+  { label: "🚀 Publish next", text: "Publish next" },
+  { label: "📊 Pull insights", text: "Pull insights" },
+  { label: "📦 Stockpile status", text: "Stockpile status" },
+  { label: "🌀 Bouncy status", text: "Bouncy status" },
+  { label: "🛑 Cancel", text: "Cancel" },
 ];
 
-const REACTIONS = ["❤️", "😂", "🔥", "👍", "😮"];
+const REACTIONS = ["❤️", "🔥", "⚡", "👍", "😂"];
 
-/* ── Themes ─────────────────────────────────────────────────────────────── */
-// own = gradient of your outgoing bubbles / primary buttons, ring = avatar ring.
+/* ────────────────────────────────────────────────────────────────────────── */
+/*  Themes                                                                    */
+/* ────────────────────────────────────────────────────────────────────────── */
 
 const THEMES = {
   obsidian: {
     key: "obsidian",
     label: "Obsidian",
     mode: "dark",
-    bg: "#0B0B0C",
-    header: "#0B0B0C",
-    surface: "#141416",
-    surfaceAlt: "#1D1D20",
-    sheet: "#121214",
-    border: "#232326",
-    incoming: "#19191C",
+    bg: "#09090B",
+    header: "#09090B",
+    surface: "#121215",
+    surfaceAlt: "#1B1B20",
+    sheet: "#101013",
+    border: "#222227",
+    incoming: "#16161A",
     incomingText: "#ECE8E1",
-    text: "#F2EFE9",
-    textSecondary: "#A19D95",
-    textMuted: "#6E6B65",
-    accent: "#D9C7A0",
-    online: "#5FD08A",
+    text: "#F4F1EA",
+    textSecondary: "#A09C94",
+    textMuted: "#68655F",
+    accent: "#DFC898",
+    online: "#4ADE80",
+    warn: "#FBBF24",
     offline: "#6B6B73",
-    danger: "#FF6B6B",
-    inputBg: "#131315",
-    inputBorder: "#262629",
-    tagBg: "rgba(255,255,255,0.08)",
-    ownTagBg: "rgba(0,0,0,0.14)",
-    overlay: "rgba(0,0,0,0.72)",
-    own: ["#EADFC8", "#CDBB96"],
-    ownText: "#17140E",
-    ring: ["#EADFC8", "#B79F6E", "#7A6A47"],
-    avatarCore: "#17171A",
-    avatarText: "#EADFC8",
+    danger: "#FB7185",
+    inputBg: "#121215",
+    inputBorder: "#25252B",
+    tagBg: "rgba(255,255,255,0.07)",
+    ownTagBg: "rgba(0,0,0,0.16)",
+    overlay: "rgba(0,0,0,0.76)",
+    own: ["#EDE0C4", "#C9B386"],
+    ownText: "#15120C",
+    ring: ["#EDE0C4", "#B79F6E", "#6E5E3D"],
+    avatarCore: "#141418",
+    avatarText: "#EDE0C4",
+  },
+  carbon: {
+    key: "carbon",
+    label: "Carbon",
+    mode: "dark",
+    bg: "#121316",
+    header: "#121316",
+    surface: "#1A1C20",
+    surfaceAlt: "#24272D",
+    sheet: "#16181C",
+    border: "#2C3038",
+    incoming: "#1E2025",
+    incomingText: "#E5E7EB",
+    text: "#F3F4F6",
+    textSecondary: "#9CA3AF",
+    textMuted: "#6B7280",
+    accent: "#C9C9C9",
+    online: "#34D399",
+    warn: "#FBBF24",
+    offline: "#6B7280",
+    danger: "#F87171",
+    inputBg: "#181A1E",
+    inputBorder: "#2E323B",
+    tagBg: "rgba(255,255,255,0.07)",
+    ownTagBg: "rgba(0,0,0,0.22)",
+    overlay: "rgba(5,6,8,0.78)",
+    own: ["#D4D4D8", "#A1A1AA"],
+    ownText: "#09090B",
+    ring: ["#F4F4F5", "#A1A1AA", "#52525B"],
+    avatarCore: "#181A1E",
+    avatarText: "#E4E4E7",
   },
   midnight: {
     key: "midnight",
     label: "Midnight",
     mode: "dark",
-    bg: "#070B14",
-    header: "#070B14",
-    surface: "#0E1524",
-    surfaceAlt: "#162036",
-    sheet: "#0C1322",
-    border: "#1B2740",
-    incoming: "#111A2D",
+    bg: "#060A12",
+    header: "#060A12",
+    surface: "#0D1422",
+    surfaceAlt: "#152036",
+    sheet: "#0B111E",
+    border: "#1A263E",
+    incoming: "#10192B",
     incomingText: "#E6ECF8",
     text: "#EEF2FA",
     textSecondary: "#93A1BD",
     textMuted: "#5C6B88",
     accent: "#7FA8FF",
     online: "#4ADE9B",
+    warn: "#FBBF24",
     offline: "#5C6B88",
     danger: "#FF6B7D",
-    inputBg: "#0C1322",
-    inputBorder: "#1B2740",
+    inputBg: "#0B111E",
+    inputBorder: "#1A263E",
     tagBg: "rgba(255,255,255,0.08)",
     ownTagBg: "rgba(255,255,255,0.16)",
-    overlay: "rgba(2,5,12,0.74)",
+    overlay: "rgba(2,5,12,0.76)",
     own: ["#2F5BEA", "#5B8CFF"],
     ownText: "#FFFFFF",
     ring: ["#9DB8FF", "#5B8CFF", "#2F5BEA"],
-    avatarCore: "#0E1524",
+    avatarCore: "#0D1422",
     avatarText: "#BFD1FF",
   },
   ember: {
     key: "ember",
     label: "Ember",
     mode: "dark",
-    bg: "#0F0C0B",
-    header: "#0F0C0B",
-    surface: "#181311",
+    bg: "#0E0B0A",
+    header: "#0E0B0A",
+    surface: "#171210",
     surfaceAlt: "#221B18",
-    sheet: "#161110",
+    sheet: "#15100F",
     border: "#2A211D",
-    incoming: "#1D1613",
+    incoming: "#1C1512",
     incomingText: "#F1E7DF",
     text: "#F4ECE5",
     textSecondary: "#A8978B",
     textMuted: "#74655B",
     accent: "#E58A5F",
     online: "#6FD28F",
+    warn: "#FBBF24",
     offline: "#74655B",
     danger: "#FF6B5E",
-    inputBg: "#161110",
+    inputBg: "#15100F",
     inputBorder: "#2A211D",
     tagBg: "rgba(255,255,255,0.08)",
     ownTagBg: "rgba(0,0,0,0.18)",
-    overlay: "rgba(8,4,2,0.74)",
+    overlay: "rgba(8,4,2,0.76)",
     own: ["#C8553A", "#E0795A"],
     ownText: "#FFF6F0",
     ring: ["#F2B38E", "#E0795A", "#9E3B25"],
-    avatarCore: "#181311",
+    avatarCore: "#171210",
     avatarText: "#F2B38E",
   },
   ivory: {
@@ -281,13 +317,14 @@ const THEMES = {
     textMuted: "#9E988A",
     accent: "#8A6A2F",
     online: "#2E9E5B",
+    warn: "#D97706",
     offline: "#B4AE9F",
     danger: "#D6303F",
     inputBg: "#FBF9F4",
     inputBorder: "#E2DDD0",
     tagBg: "rgba(0,0,0,0.06)",
     ownTagBg: "rgba(255,255,255,0.14)",
-    overlay: "rgba(20,16,8,0.42)",
+    overlay: "rgba(20,16,8,0.44)",
     own: ["#1F1E1B", "#34322D"],
     ownText: "#F6F3EC",
     ring: ["#BFA46A", "#8A6A2F", "#3A2F18"],
@@ -311,13 +348,14 @@ const THEMES = {
     textMuted: "#8E9C93",
     accent: "#2F6B4F",
     online: "#2E9E5B",
+    warn: "#D97706",
     offline: "#A9B7AE",
     danger: "#D6303F",
     inputBg: "#F9FBF8",
     inputBorder: "#D6DFD3",
     tagBg: "rgba(0,0,0,0.06)",
     ownTagBg: "rgba(255,255,255,0.16)",
-    overlay: "rgba(10,20,14,0.42)",
+    overlay: "rgba(10,20,14,0.44)",
     own: ["#2C5A44", "#3F7A5C"],
     ownText: "#F4F8F5",
     ring: ["#A8CDB6", "#3F7A5C", "#1F3E2E"],
@@ -326,10 +364,9 @@ const THEMES = {
   },
 };
 
-const THEME_KEYS = ["obsidian", "midnight", "ember", "ivory", "sage"];
+const THEME_KEYS = ["obsidian", "carbon", "midnight", "ember", "ivory", "sage"];
 const THEME_PREFS = ["auto", ...THEME_KEYS];
 
-// Old saved preferences ("dark" / "light") keep working.
 function normalizeThemePref(v) {
   if (v === "dark") return "obsidian";
   if (v === "light") return "ivory";
@@ -337,44 +374,61 @@ function normalizeThemePref(v) {
 }
 
 /* ────────────────────────────────────────────────────────────────────────── */
-/*  Insights helpers (live updating subline)                                  */
+/*  Insights & Active Task Extraction                                         */
 /* ────────────────────────────────────────────────────────────────────────── */
 
 function extractInsightsMetric(payload, fallbackText = "") {
   if (!payload && !fallbackText) return null;
 
-  const src =
+  const p1 =
     payload?.latest_insights?.pair1 ||
     payload?.latest_insights ||
     payload?.insights?.pair1 ||
     payload?.insights ||
     null;
 
-  // Try explicit counts from structured insights payload first
-  if (src && typeof src === "object") {
-    const ytCount = Array.isArray(src?.youtube?.videos)
+  const p2 = payload?.latest_insights?.pair2 || payload?.insights?.pair2 || null;
+
+  const countSide = (src) => {
+    if (!src || typeof src !== "object") return { yt: null, ig: null, views: null };
+    const yt = Array.isArray(src?.youtube?.videos)
       ? src.youtube.videos.length
       : typeof src?.youtube_count === "number"
       ? src.youtube_count
       : null;
-    const igCount = Array.isArray(src?.instagram?.media)
+    const ig = Array.isArray(src?.instagram?.media)
       ? src.instagram.media.length
       : typeof src?.instagram_count === "number"
       ? src.instagram_count
       : null;
+    const views =
+      typeof src?.youtube?.total_views === "number"
+        ? src.youtube.total_views
+        : typeof src?.total_views === "number"
+        ? src.total_views
+        : null;
+    return { yt, ig, views };
+  };
 
-    if (ytCount != null || igCount != null) {
-      const parts = [];
-      if (ytCount != null) parts.push(`YT ${ytCount}`);
-      if (igCount != null) parts.push(`IG ${igCount}`);
-      return {
-        label: `Insights · ${parts.join(" · ")}`,
-        updatedAt: Date.now(),
-      };
+  const c1 = countSide(p1);
+  const c2 = countSide(p2);
+
+  if (c1.yt != null || c1.ig != null || c2.yt != null || c2.ig != null) {
+    const parts = [];
+    if (c1.yt != null) parts.push(`YT ${c1.yt}`);
+    if (c1.ig != null) parts.push(`IG ${c1.ig}`);
+    if (c2.yt != null || c2.ig != null) {
+      parts.push(`P2 ${c2.yt ?? 0}/${c2.ig ?? 0}`);
     }
+    if (c1.views != null) parts.push(`${formatCompact(c1.views)} views`);
+    return {
+      label: parts.join(" · "),
+      p1: c1,
+      p2: c2,
+      updatedAt: Date.now(),
+    };
   }
 
-  // Fallback: parse "X videos" or "Y media" if included in reply text
   const text = String(payload?.reply_whatsapp || fallbackText || "");
   const ytMatch = text.match(/(\d+)\s+videos?/i);
   const igMatch = text.match(/(\d+)\s+media/i);
@@ -383,7 +437,13 @@ function extractInsightsMetric(payload, fallbackText = "") {
     if (ytMatch) parts.push(`YT ${ytMatch[1]}`);
     if (igMatch) parts.push(`IG ${igMatch[1]}`);
     return {
-      label: `Insights · ${parts.join(" · ")}`,
+      label: parts.join(" · "),
+      p1: {
+        yt: ytMatch ? Number(ytMatch[1]) : null,
+        ig: igMatch ? Number(igMatch[1]) : null,
+        views: null,
+      },
+      p2: { yt: null, ig: null, views: null },
       updatedAt: Date.now(),
     };
   }
@@ -395,6 +455,71 @@ function isInsightsRequest(text) {
   return /\b(insight|insights|analytics|metrics|views|retention)\b/i.test(
     String(text || "")
   );
+}
+
+function describeActiveTask(stateSnap, awaitingInsights) {
+  if (!stateSnap || typeof stateSnap !== "object") {
+    return awaitingInsights ? "Pulling YouTube & Instagram insights…" : null;
+  }
+
+  const tasks = [];
+
+  const gh1 = stateSnap?.github_actions?.pair1;
+  if (gh1 && (gh1.status === "in_progress" || gh1.status === "queued")) {
+    tasks.push(`Pair 1 GitHub runner: ${gh1.status.replace("_", " ")}`);
+  }
+
+  const gh2 = stateSnap?.github_actions?.pair2;
+  if (gh2 && (gh2.status === "in_progress" || gh2.status === "queued")) {
+    tasks.push(`Pair 2 Bouncy runner: ${gh2.status.replace("_", " ")}`);
+  }
+
+  const inflight = stateSnap?.dispatch_ledger?.inflight;
+  if (inflight?.pair1 && !tasks.some((t) => t.startsWith("Pair 1"))) {
+    tasks.push(`Pair 1 inflight: ${asText(inflight.pair1)}`);
+  }
+  if (inflight?.pair2 && !tasks.some((t) => t.startsWith("Pair 2"))) {
+    tasks.push(`Pair 2 inflight: ${asText(inflight.pair2)}`);
+  }
+
+  const put = stateSnap?.pending_user_task;
+  const qList = Array.isArray(put?.queue)
+    ? put.queue
+    : Array.isArray(put)
+    ? put
+    : [];
+  const activeItem =
+    put?.active ||
+    qList.find((x) => x && x.status !== "done" && x.status !== "cancelled");
+  if (activeItem) {
+    const label = activeItem.label || activeItem.text || "Queued task";
+    tasks.push(`Queued: ${String(label).slice(0, 44)}`);
+  }
+
+  if (awaitingInsights && !tasks.some((t) => /insight/i.test(t))) {
+    tasks.push("Pulling channel insights…");
+  }
+
+  return tasks.length > 0 ? tasks.join(" · ") : null;
+}
+
+function formatCompact(n) {
+  const num = Number(n);
+  if (!isFinite(num)) return "0";
+  if (num >= 1000000) return `${(num / 1000000).toFixed(1)}M`;
+  if (num >= 1000) return `${(num / 1000).toFixed(1)}K`;
+  return String(num);
+}
+
+function formatDurationShort(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s === 0) return "due now";
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  return remM ? `${h}h ${remM}m` : `${h}h`;
 }
 
 /* ────────────────────────────────────────────────────────────────────────── */
@@ -432,7 +557,6 @@ function sampleGradient(stops, t) {
   return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
 
-// Time helpers: pure arithmetic in IST (no Intl dependency, so it is identical on every device)
 const IST_MS = 330 * 60 * 1000;
 const MONTHS = [
   "Jan",
@@ -517,6 +641,13 @@ function asText(v) {
   }
 }
 
+function cleanBaseUrl(url) {
+  return String(url || DEFAULT_BASE_URL)
+    .trim()
+    .replace(/\/+(chat|whatsapp|wake|state)?\/?$/i, "")
+    .replace(/\/+$/, "");
+}
+
 function byTime(a, b) {
   if (a.tsMs !== b.tsMs) return a.tsMs - b.tsMs;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
@@ -530,7 +661,7 @@ function sanitizeLocal(raw) {
   const tsMs = parseTs(raw.ts) ?? Date.now();
   let status = "delivered";
   if (role === "DK" && (raw.status === "failed" || raw.status === "sending")) {
-    status = "failed"; // an interrupted send becomes retryable
+    status = "failed";
   }
   return {
     id: String(raw.id || `l_${role}_${tsMs}_${hashText(text)}`),
@@ -565,11 +696,6 @@ function normalizeServer(raw) {
   };
 }
 
-/**
- * Merge the worker's recent_chat into the local history.
- * A server message that matches a local one (same role + text, close in time)
- * is treated as the SAME message, so nothing is ever duplicated.
- */
 function mergeMessages(local, serverChat, clearedAt) {
   const list = local.slice();
   const n0 = list.length;
@@ -619,27 +745,29 @@ function mergeMessages(local, serverChat, clearedAt) {
 }
 
 async function fetchJson(url, init, timeoutMs) {
-  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const ctrl =
+    typeof AbortController !== "undefined" ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  const t0 = Date.now();
   try {
     const res = await fetch(url, ctrl ? { ...init, signal: ctrl.signal } : init);
+    const latencyMs = Date.now() - t0;
     let data = null;
     try {
       data = await res.json();
     } catch {
       data = null;
     }
-    return { res, data };
+    return { res, data, latencyMs };
   } finally {
     if (timer) clearTimeout(timer);
   }
 }
 
 /* ────────────────────────────────────────────────────────────────────────── */
-/*  Small visual components                                                   */
+/*  Visual Components                                                         */
 /* ────────────────────────────────────────────────────────────────────────── */
 
-// A real colour gradient with zero native dependencies: thin colour slices clipped by the parent.
 const GradientFill = React.memo(function GradientFill({ colors, steps = 12 }) {
   const bars = useMemo(
     () =>
@@ -663,7 +791,6 @@ const GradientFill = React.memo(function GradientFill({ colors, steps = 12 }) {
   );
 });
 
-// Monogram avatar with a fine gradient ring
 const Avatar = React.memo(function Avatar({
   size = 44,
   theme,
@@ -682,13 +809,13 @@ const Avatar = React.memo(function Avatar({
       Animated.sequence([
         Animated.timing(scale, {
           toValue: 1.07,
-          duration: 700,
+          duration: 650,
           easing: Easing.inOut(Easing.quad),
           useNativeDriver: true,
         }),
         Animated.timing(scale, {
           toValue: 1,
-          duration: 700,
+          duration: 650,
           easing: Easing.inOut(Easing.quad),
           useNativeDriver: true,
         }),
@@ -827,7 +954,6 @@ function TypingDots({ color }) {
   );
 }
 
-// Tiny drawn icons (no icon font, so identical on every device)
 function ThemeIcon({ color }) {
   return (
     <View
@@ -847,6 +973,35 @@ function ThemeIcon({ color }) {
   );
 }
 
+function SearchIcon({ color }) {
+  return (
+    <View style={{ width: 17, height: 17, alignItems: "center", justifyContent: "center" }}>
+      <View
+        style={{
+          width: 11,
+          height: 11,
+          borderRadius: 6,
+          borderWidth: 1.6,
+          borderColor: color,
+          marginTop: -2,
+          marginLeft: -2,
+        }}
+      />
+      <View
+        style={{
+          position: "absolute",
+          right: 2,
+          bottom: 2,
+          width: 5,
+          height: 1.6,
+          backgroundColor: color,
+          transform: [{ rotate: "45deg" }],
+        }}
+      />
+    </View>
+  );
+}
+
 function InfoIcon({ color }) {
   return (
     <View
@@ -860,13 +1015,15 @@ function InfoIcon({ color }) {
         justifyContent: "center",
       }}
     >
-      <Text style={{ color, fontSize: 10.5, fontWeight: "800", marginTop: -0.5 }}>i</Text>
+      <Text style={{ color, fontSize: 10.5, fontWeight: "800", marginTop: -0.5 }}>
+        i
+      </Text>
     </View>
   );
 }
 
 /* ────────────────────────────────────────────────────────────────────────── */
-/*  Message row                                                               */
+/*  Message Row                                                               */
 /* ────────────────────────────────────────────────────────────────────────── */
 
 const MessageRow = React.memo(function MessageRow({
@@ -917,15 +1074,25 @@ const MessageRow = React.memo(function MessageRow({
       };
 
   const tags = [];
-  if (item.meta?.workflow) tags.push(`workflow · ${item.meta.workflow}`);
+  if (Array.isArray(item.meta?.workflows) && item.meta.workflows.length > 0) {
+    for (const wf of item.meta.workflows) {
+      const shortWf = String(wf).replace(/^Dkachangal\//i, "");
+      tags.push(`⚡ ${shortWf}`);
+    }
+  } else if (item.meta?.workflow) {
+    tags.push(`⚡ ${String(item.meta.workflow).replace(/^Dkachangal\//i, "")}`);
+  }
   if (item.meta?.nextWake != null && item.meta.nextWake !== "") {
-    tags.push(`next wake · ${item.meta.nextWake}m`);
+    tags.push(`⏱ wake ${item.meta.nextWake}m`);
+  }
+  if (item.meta?.latencyMs != null) {
+    tags.push(`${(item.meta.latencyMs / 1000).toFixed(1)}s`);
   }
 
   const showMeta = !newerSame || expanded || failed;
   let metaText = formatClock(item.tsMs);
-  if (failed) metaText = "Not sent · tap to retry";
-  else if (sending) metaText = "Sending…";
+  if (failed) metaText = `${item.error || "Not sent"} · tap to retry`;
+  else if (sending) metaText = "Waiting for brain…";
   else if (isOwn && isLastOwn && item.status === "delivered") {
     metaText = `${metaText} · Delivered`;
   }
@@ -946,17 +1113,23 @@ const MessageRow = React.memo(function MessageRow({
     >
       {showDay ? (
         <View style={styles.dayWrap}>
-          <Text style={[styles.dayText, { color: theme.textMuted }]}>{dayText}</Text>
+          <Text style={[styles.dayText, { color: theme.textMuted }]}>
+            {dayText}
+          </Text>
         </View>
       ) : null}
 
       {showDivider ? (
         <View style={styles.dividerWrap}>
-          <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+          <View
+            style={[styles.dividerLine, { backgroundColor: theme.border }]}
+          />
           <Text style={[styles.dividerText, { color: theme.accent }]}>
             {dividerCount} NEW MESSAGE{dividerCount === 1 ? "" : "S"}
           </Text>
-          <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+          <View
+            style={[styles.dividerLine, { backgroundColor: theme.border }]}
+          />
         </View>
       ) : null}
 
@@ -982,8 +1155,15 @@ const MessageRow = React.memo(function MessageRow({
           </View>
         ) : null}
 
-        <View style={[styles.column, { alignItems: isOwn ? "flex-end" : "flex-start" }]}>
-          <View style={[styles.bubbleWrap, { marginBottom: item.reaction ? 10 : 0 }]}>
+        <View
+          style={[
+            styles.column,
+            { alignItems: isOwn ? "flex-end" : "flex-start" },
+          ]}
+        >
+          <View
+            style={[styles.bubbleWrap, { marginBottom: item.reaction ? 10 : 0 }]}
+          >
             <Pressable
               onPress={() => onTap(item)}
               onLongPress={() => onLong(item)}
@@ -1004,6 +1184,7 @@ const MessageRow = React.memo(function MessageRow({
               >
                 {isOwn ? <GradientFill colors={theme.own} steps={10} /> : null}
                 <Text
+                  selectable
                   style={[
                     styles.msgText,
                     { color: isOwn ? theme.ownText : theme.incomingText },
@@ -1018,13 +1199,21 @@ const MessageRow = React.memo(function MessageRow({
                         key={t}
                         style={[
                           styles.tagPill,
-                          { backgroundColor: isOwn ? theme.ownTagBg : theme.tagBg },
+                          {
+                            backgroundColor: isOwn
+                              ? theme.ownTagBg
+                              : theme.tagBg,
+                          },
                         ]}
                       >
                         <Text
                           style={[
                             styles.tagText,
-                            { color: isOwn ? theme.ownText : theme.textSecondary },
+                            {
+                              color: isOwn
+                                ? theme.ownText
+                                : theme.textSecondary,
+                            },
                           ]}
                         >
                           {t}
@@ -1067,7 +1256,7 @@ const MessageRow = React.memo(function MessageRow({
 });
 
 /* ────────────────────────────────────────────────────────────────────────── */
-/*  Main screen                                                               */
+/*  Main Screen                                                               */
 /* ────────────────────────────────────────────────────────────────────────── */
 
 function PravaahChatScreen() {
@@ -1085,23 +1274,37 @@ function PravaahChatScreen() {
       : "obsidian";
   const theme = THEMES[themeKey];
 
+  const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL);
+  const [workerSecret, setWorkerSecret] = useState(DEFAULT_SECRET);
+  const [draftUrl, setDraftUrl] = useState(DEFAULT_BASE_URL);
+  const [draftSecret, setDraftSecret] = useState(DEFAULT_SECRET);
+  const configRef = useRef({
+    baseUrl: DEFAULT_BASE_URL,
+    secret: DEFAULT_SECRET,
+  });
+
   const [ready, setReady] = useState(false);
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState("");
+  const [replyTo, setReplyTo] = useState(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const [pending, setPending] = useState(0);
+  const [pendingStartedAt, setPendingStartedAt] = useState(null);
   const [syncing, setSyncing] = useState(false);
-  const [connection, setConnection] = useState("unknown"); // unknown | online | offline
+  const [connection, setConnection] = useState("unknown"); // unknown | online | offline | auth_error
+  const [latencyMs, setLatencyMs] = useState(null);
   const [stateSnap, setStateSnap] = useState(null);
   const [statusOpen, setStatusOpen] = useState(false);
+  const [sheetTab, setSheetTab] = useState("overview"); // overview | pipelines | memory | config
   const [actionItem, setActionItem] = useState(null);
-  const [divider, setDivider] = useState(null); // { id, ts }
+  const [divider, setDivider] = useState(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [expandedId, setExpandedId] = useState(null);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [nowTick, setNowTick] = useState(Date.now());
 
-  // ── live insights ──
   const [insightsSnap, setInsightsSnap] = useState(null);
   const [awaitingInsights, setAwaitingInsights] = useState(false);
   const insightsRef = useRef(null);
@@ -1119,13 +1322,29 @@ function PravaahChatScreen() {
   const freshIdsRef = useRef(new Set());
   const persistChainRef = useRef(Promise.resolve());
   const syncingRef = useRef(false);
+  const lastSyncAtRef = useRef(0);
+  const settleTimerRef = useRef(null);
   const pendingRef = useRef(0);
+  const lastSendAtRef = useRef(0);
   const lastTapRef = useRef({ id: null, time: 0 });
   const tapTimerRef = useRef(null);
   const notifAllowedRef = useRef(false);
   const sendPop = useRef(new Animated.Value(0)).current;
 
   const hasText = draft.trim().length > 0;
+  const canSend = hasText && pending === 0;
+
+  const activeTaskText = useMemo(
+    () => describeActiveTask(stateSnap, awaitingInsights),
+    [stateSnap, awaitingInsights]
+  );
+
+  useEffect(() => {
+    configRef.current = {
+      baseUrl: cleanBaseUrl(baseUrl),
+      secret: String(workerSecret || "").trim(),
+    };
+  }, [baseUrl, workerSecret]);
 
   useEffect(() => {
     insightsRef.current = insightsSnap;
@@ -1135,10 +1354,12 @@ function PravaahChatScreen() {
     awaitingInsightsRef.current = awaitingInsights;
   }, [awaitingInsights]);
 
-  // Never let "awaiting insights…" hang forever if a reply carried no counts.
   useEffect(() => {
     if (!awaitingInsights) return undefined;
-    const t = setTimeout(() => setAwaitingInsights(false), AWAITING_INSIGHTS_MAX_MS);
+    const t = setTimeout(
+      () => setAwaitingInsights(false),
+      AWAITING_INSIGHTS_MAX_MS
+    );
     return () => clearTimeout(t);
   }, [awaitingInsights]);
 
@@ -1177,7 +1398,6 @@ function PravaahChatScreen() {
       .catch(() => {});
   }, []);
 
-  // Single place where the message list changes: ref first (always fresh), then state, then disk.
   const commit = useCallback(
     (updater) => {
       const next = updater(messagesRef.current).slice(-MAX_MESSAGES);
@@ -1206,7 +1426,9 @@ function PravaahChatScreen() {
     lastReadMsRef.current = latest;
     unreadIdsRef.current.clear();
     setUnreadCount(0);
-    AsyncStorage.setItem(KEY_LAST_READ, new Date(latest).toISOString()).catch(() => {});
+    AsyncStorage.setItem(KEY_LAST_READ, new Date(latest).toISOString()).catch(
+      () => {}
+    );
   }, []);
 
   const scrollToBottom = useCallback((animated = true) => {
@@ -1240,22 +1462,56 @@ function PravaahChatScreen() {
 
   /* ── network ─────────────────────────────────────────────────────────── */
 
+  const buildAuthHeaders = useCallback((extra = {}) => {
+    const sec = configRef.current.secret;
+    return {
+      ...extra,
+      ...(sec
+        ? {
+            "X-Pravaah-Secret": sec,
+            Authorization: `Bearer ${sec}`,
+          }
+        : {}),
+    };
+  }, []);
+
   const syncFromWorker = useCallback(
     async (opts = {}) => {
       if (!hydratedRef.current || syncingRef.current) return;
+      // Never poll /state while a /chat request is actively waiting for Gemini
+      if (!opts.manual && pendingRef.current > 0) return;
+      // Enforce cooldown to prevent burst duplicate /state requests
+      const now = Date.now();
+      if (!opts.manual && now - lastSyncAtRef.current < MIN_SYNC_GAP_MS) {
+        return;
+      }
+
       syncingRef.current = true;
+      lastSyncAtRef.current = now;
       if (opts.manual) setSyncing(true);
+
       try {
-        const { res, data } = await fetchJson(
-          STATE_URL,
-          { method: "GET", headers: { "Cache-Control": "no-cache" } },
+        const stateEndpoint = `${configRef.current.baseUrl}/state`;
+        const { res, data, latencyMs: ms } = await fetchJson(
+          stateEndpoint,
+          {
+            method: "GET",
+            headers: buildAuthHeaders({ "Cache-Control": "no-cache" }),
+          },
           STATE_TIMEOUT_MS
         );
-        if (!res.ok || !data || data.ok === false) throw new Error("state");
+        if (res.status === 401 || res.status === 403) {
+          setConnection("auth_error");
+          return;
+        }
+        if (!res.ok || !data || data.ok === false) {
+          throw new Error("state");
+        }
+        lastSyncAtRef.current = Date.now();
+        setLatencyMs(ms);
         setStateSnap(data);
         setConnection("online");
 
-        // live insights straight from the worker state
         const detectedFromState = extractInsightsMetric(data, "");
         if (detectedFromState) {
           saveInsights(detectedFromState);
@@ -1285,43 +1541,82 @@ function PravaahChatScreen() {
         setSyncing(false);
       }
     },
-    [commit, markFresh, markRead, registerIncoming, saveInsights]
+    [
+      buildAuthHeaders,
+      commit,
+      markFresh,
+      markRead,
+      registerIncoming,
+      saveInsights,
+    ]
   );
 
   const deliver = useCallback(
     async (id, text) => {
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+
       pendingRef.current += 1;
       setPending(pendingRef.current);
+      setPendingStartedAt(Date.now());
+      setNowTick(Date.now());
+
       try {
-        const { res, data } = await fetchJson(
-          WAKE_URL,
+        const chatEndpoint = `${configRef.current.baseUrl}/chat`;
+        const { res, data, latencyMs: ms } = await fetchJson(
+          chatEndpoint,
           {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ source: "whatsapp", text }),
+            headers: buildAuthHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ source: "app", text }),
           },
-          WAKE_TIMEOUT_MS
+          CHAT_TIMEOUT_MS
         );
+
+        if (res.status === 401 || res.status === 403) {
+          setConnection("auth_error");
+          throw new Error("Unauthorized (check secret)");
+        }
         if (!res.ok || (data && data.ok === false)) {
-          throw new Error(data && data.error ? asText(data.error) : `HTTP ${res.status}`);
+          throw new Error(
+            data && data.error ? asText(data.error) : `HTTP ${res.status}`
+          );
         }
         const payload = data || {};
-        const rawReply = payload.reply_whatsapp;
+        if (payload.skipped === "unauthorized") {
+          setConnection("auth_error");
+          throw new Error("Rejected: bad secret");
+        }
+
+        setLatencyMs(ms);
+        setConnection("online");
+
+        const workflows = Array.isArray(payload.dispatched_workflows)
+          ? payload.dispatched_workflows.map(asText)
+          : payload.dispatched_workflow
+          ? [asText(payload.dispatched_workflow)]
+          : [];
+
+        const rawReply =
+          payload.reply_whatsapp ?? payload.reply ?? payload.message;
         const replyText =
           typeof rawReply === "string" && rawReply.trim()
             ? rawReply.trim()
-            : payload.dispatched_workflow
-            ? `Dispatched ${asText(payload.dispatched_workflow)}.`
+            : workflows.length > 0
+            ? `Dispatched ${workflows.join(", ")}.`
+            : payload.skipped
+            ? `Cycle skipped (${asText(payload.skipped)}).`
             : "Synced and checked.";
 
-        // live insights straight from the wake reply
-        const detectedFromWake = extractInsightsMetric(payload, replyText);
-        if (detectedFromWake) {
-          saveInsights(detectedFromWake);
+        const detectedFromChat = extractInsightsMetric(payload, replyText);
+        if (detectedFromChat) {
+          saveInsights(detectedFromChat);
           setAwaitingInsights(false);
         } else if (
           isInsightsRequest(text) ||
-          String(payload?.dispatched_workflow || "").includes("insight")
+          workflows.some((w) => w.toLowerCase().includes("insight"))
         ) {
           setAwaitingInsights(true);
         }
@@ -1335,33 +1630,59 @@ function PravaahChatScreen() {
           tsMs: now,
           status: "delivered",
           meta: {
-            workflow: payload.dispatched_workflow ? asText(payload.dispatched_workflow) : null,
+            workflows,
+            workflow: workflows[0] || null,
             nextWake: payload.next_wakeup_minutes ?? null,
+            latencyMs: ms,
           },
         };
         markFresh([reply]);
         const next = commit((list) =>
           list
-            .map((m) => (m.id === id ? { ...m, status: "delivered", error: undefined } : m))
+            .map((m) =>
+              m.id === id ? { ...m, status: "delivered", error: undefined } : m
+            )
             .concat(reply)
         );
         registerIncoming(next, [reply], false);
         haptic("success");
-        syncFromWorker({});
+
+        // Let KV writes settle before doing a single quiet telemetry refresh
+        settleTimerRef.current = setTimeout(() => {
+          settleTimerRef.current = null;
+          if (
+            appStateRef.current === "active" &&
+            pendingRef.current === 0
+          ) {
+            syncFromWorker({});
+          }
+        }, POST_CHAT_SETTLE_MS);
       } catch (err) {
         const msg =
           err && err.name === "AbortError"
-            ? "Timed out"
+            ? "Timed out after 90s"
             : (err && err.message) || "Failed to send";
         commit((list) =>
-          list.map((m) => (m.id === id ? { ...m, status: "failed", error: msg } : m))
+          list.map((m) =>
+            m.id === id ? { ...m, status: "failed", error: msg } : m
+          )
         );
       } finally {
         pendingRef.current = Math.max(0, pendingRef.current - 1);
         setPending(pendingRef.current);
+        if (pendingRef.current === 0) {
+          setPendingStartedAt(null);
+        }
       }
     },
-    [commit, markFresh, registerIncoming, syncFromWorker, saveInsights]
+    [
+      buildAuthHeaders,
+      commit,
+      markFresh,
+      registerIncoming,
+      syncFromWorker,
+      saveInsights,
+    ]
   );
 
   /* ── hydration ───────────────────────────────────────────────────────── */
@@ -1377,6 +1698,7 @@ function PravaahChatScreen() {
           KEY_THEME,
           KEY_CLEARED,
           KEY_INSIGHTS,
+          KEY_CONFIG,
         ]);
       } catch {}
       if (!alive) return;
@@ -1384,9 +1706,25 @@ function PravaahChatScreen() {
       const store = {};
       for (const pair of entries || []) store[pair[0]] = pair[1];
 
+      if (store[KEY_CONFIG]) {
+        try {
+          const cfg = JSON.parse(store[KEY_CONFIG]);
+          const u = cleanBaseUrl(cfg?.baseUrl || DEFAULT_BASE_URL);
+          const s =
+            typeof cfg?.secret === "string" ? cfg.secret : DEFAULT_SECRET;
+          setBaseUrl(u);
+          setDraftUrl(u);
+          setWorkerSecret(s);
+          setDraftSecret(s);
+          configRef.current = { baseUrl: u, secret: s };
+        } catch {}
+      }
+
       const local = [];
       try {
-        const parsed = store[KEY_MESSAGES] ? JSON.parse(store[KEY_MESSAGES]) : [];
+        const parsed = store[KEY_MESSAGES]
+          ? JSON.parse(store[KEY_MESSAGES])
+          : [];
         if (Array.isArray(parsed)) {
           const seen = new Set();
           for (const raw of parsed) {
@@ -1421,10 +1759,12 @@ function PravaahChatScreen() {
       const readMs = parseTs(store[KEY_LAST_READ]);
       if (readMs == null) {
         if (local.length > 0) markRead(local);
-        else firstRunRef.current = true; // brand-new install: first sync counts as read
+        else firstRunRef.current = true;
       } else {
         lastReadMsRef.current = readMs;
-        const unread = local.filter((m) => m.role === "PRAVAAH" && m.tsMs > readMs);
+        const unread = local.filter(
+          (m) => m.role === "PRAVAAH" && m.tsMs > readMs
+        );
         if (unread.length > 0) {
           setDivider({ id: unread[0].id, ts: unread[0].tsMs });
           markRead(local);
@@ -1440,7 +1780,6 @@ function PravaahChatScreen() {
     };
   }, [markRead, syncFromWorker]);
 
-  // Ask for notification permission once, after the UI is up (silently skipped if the package is missing).
   useEffect(() => {
     if (!ready) return;
     ensureNotifPermission().then((ok) => {
@@ -1448,38 +1787,57 @@ function PravaahChatScreen() {
     });
   }, [ready]);
 
-  /* ── polling + app state ─────────────────────────────────────────────── */
+  /* ── adaptive foreground-only polling + app state ────────────────────── */
+
+// Replace the polling useEffect with:
+useEffect(() => {
+  if (!ready) return undefined;
+  const interval = setInterval(() => {
+    if (appStateRef.current === "active" && pendingRef.current === 0) {
+      syncFromWorker({});
+    }
+  }, POLL_MS);
+  return () => clearInterval(interval);
+}, [ready, syncFromWorker]);
 
   useEffect(() => {
-    // Polls in the background too, so a message can ring the bell while you are away.
-    const interval = setInterval(() => {
-      syncFromWorker({});
-    }, POLL_MS);
-
     const sub = AppState.addEventListener("change", (next) => {
       const prev = appStateRef.current;
       appStateRef.current = next;
       if (next === "active" && prev !== "active") {
         clearDeliveredNotifications();
         setNowTick(Date.now());
-        syncFromWorker({ forceDivider: true });
+        if (pendingRef.current === 0) {
+          syncFromWorker({ forceDivider: true });
+        }
         if (isAtBottomRef.current && unreadIdsRef.current.size > 0) {
           markRead(messagesRef.current);
         }
       }
     });
-
-    return () => {
-      clearInterval(interval);
-      sub.remove();
-    };
+    return () => sub.remove();
   }, [syncFromWorker, markRead]);
 
-  /* ── keyboard ────────────────────────────────────────────────────────── */
+  /* ── local 1-second timer (zero network calls) ───────────────────────── */
 
   useEffect(() => {
-    const showEvt = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
-    const hideEvt = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    if (!ready) return undefined;
+    if (pending === 0 && !activeTaskText && !statusOpen) return undefined;
+    const tick = setInterval(() => {
+      if (appStateRef.current === "active") {
+        setNowTick(Date.now());
+      }
+    }, 1000);
+    return () => clearInterval(tick);
+  }, [ready, pending, activeTaskText, statusOpen]);
+
+  /* ── keyboard & cleanup ──────────────────────────────────────────────── */
+
+  useEffect(() => {
+    const showEvt =
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvt =
+      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
     const s = Keyboard.addListener(showEvt, () => setKeyboardVisible(true));
     const h = Keyboard.addListener(hideEvt, () => setKeyboardVisible(false));
     return () => {
@@ -1491,30 +1849,47 @@ function PravaahChatScreen() {
   useEffect(
     () => () => {
       if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
     },
     []
   );
 
   useEffect(() => {
     Animated.spring(sendPop, {
-      toValue: hasText ? 1 : 0,
+      toValue: canSend ? 1 : 0,
       friction: 6,
       tension: 140,
       useNativeDriver: true,
     }).start();
-  }, [hasText, sendPop]);
+  }, [canSend, sendPop]);
 
   /* ── actions ─────────────────────────────────────────────────────────── */
 
   function handleSend(override) {
-    const text = (typeof override === "string" ? override : draft).trim();
-    if (!text || !ready) return;
+    const rawText = (typeof override === "string" ? override : draft).trim();
+    if (!rawText || !ready) return;
+
+    // Single-flight & double-tap guard: never stack concurrent /chat calls
+    const now = Date.now();
+    if (pendingRef.current > 0 || now - lastSendAtRef.current < 1000) {
+      return;
+    }
+    lastSendAtRef.current = now;
+
+    const text =
+      typeof override !== "string" && replyTo
+        ? `[Re: "${replyTo.text.slice(0, 70)}${
+            replyTo.text.length > 70 ? "…" : ""
+          }"]\n${rawText}`
+        : rawText;
 
     haptic("light");
-    if (typeof override !== "string") setDraft("");
+    if (typeof override !== "string") {
+      setDraft("");
+      setReplyTo(null);
+    }
     setDivider(null);
 
-    const now = Date.now();
     const msg = {
       id: makeLocalId(),
       role: "DK",
@@ -1535,15 +1910,23 @@ function PravaahChatScreen() {
 
   const retryMessage = useCallback(
     (id) => {
+      if (pendingRef.current > 0) return;
       const m = messagesRef.current.find((x) => x.id === id);
       if (!m || m.role !== "DK") return;
       haptic("light");
       const now = Date.now();
+      lastSendAtRef.current = now;
       commit((list) =>
         list
           .map((x) =>
             x.id === id
-              ? { ...x, status: "sending", error: undefined, ts: new Date(now).toISOString(), tsMs: now }
+              ? {
+                  ...x,
+                  status: "sending",
+                  error: undefined,
+                  ts: new Date(now).toISOString(),
+                  tsMs: now,
+                }
               : x
           )
           .sort(byTime)
@@ -1559,7 +1942,9 @@ function PravaahChatScreen() {
     (id, emoji) => {
       commit((list) =>
         list.map((m) =>
-          m.id === id ? { ...m, reaction: m.reaction === emoji ? undefined : emoji } : m
+          m.id === id
+            ? { ...m, reaction: m.reaction === emoji ? undefined : emoji }
+            : m
         )
       );
     },
@@ -1597,7 +1982,7 @@ function PravaahChatScreen() {
 
   const handleScroll = useCallback(
     (e) => {
-      const near = e.nativeEvent.contentOffset.y < 60; // inverted list: 0 is the bottom
+      const near = e.nativeEvent.contentOffset.y < 60;
       if (near !== isAtBottomRef.current) {
         isAtBottomRef.current = near;
         setIsAtBottom(near);
@@ -1626,10 +2011,26 @@ function PravaahChatScreen() {
     changeTheme(THEME_PREFS[(i + 1) % THEME_PREFS.length]);
   }
 
+  function saveWorkerConfig() {
+    const cleanUrl = cleanBaseUrl(draftUrl);
+    const cleanSec = String(draftSecret || "").trim();
+    setBaseUrl(cleanUrl);
+    setDraftUrl(cleanUrl);
+    setWorkerSecret(cleanSec);
+    setDraftSecret(cleanSec);
+    configRef.current = { baseUrl: cleanUrl, secret: cleanSec };
+    AsyncStorage.setItem(
+      KEY_CONFIG,
+      JSON.stringify({ baseUrl: cleanUrl, secret: cleanSec })
+    ).catch(() => {});
+    haptic("success");
+    syncFromWorker({ manual: true });
+  }
+
   function clearChat() {
     Alert.alert(
       "Clear chat history?",
-      "This removes the conversation saved on this phone. Pravaah's own memory is not touched.",
+      "This removes the conversation saved on this phone. Pravaah's KV memory is untouched.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -1659,35 +2060,93 @@ function PravaahChatScreen() {
     } catch {}
   }
 
-  /* ── derived data ────────────────────────────────────────────────────── */
+  /* ── derived telemetry from /state ───────────────────────────────────── */
 
-  const pair1Store = Array.isArray(stateSnap?.store_room?.pair1) ? stateSnap.store_room.pair1 : [];
-  const readyCount = pair1Store.filter((v) => v?.status === "ready_in_drive").length;
-  const queues = Array.isArray(stateSnap?.prompt_queues?.pair1) ? stateSnap.prompt_queues.pair1 : [];
-  const queuedCount = queues.filter((q) => q?.status === "queued").length;
+  const pair1Store = Array.isArray(stateSnap?.store_room?.pair1)
+    ? stateSnap.store_room.pair1
+    : [];
+  const pair2Store = Array.isArray(stateSnap?.store_room?.pair2)
+    ? stateSnap.store_room.pair2
+    : [];
+
+  const readyP1 = pair1Store.filter(
+    (v) => v?.status === "ready_in_drive"
+  ).length;
+  const readyP2 = pair2Store.filter(
+    (v) => v?.status === "ready_in_drive"
+  ).length;
+
+  const queuesP1 = Array.isArray(stateSnap?.prompt_queues?.pair1)
+    ? stateSnap.prompt_queues.pair1
+    : [];
+  const queuesP2 = Array.isArray(stateSnap?.prompt_queues?.pair2)
+    ? stateSnap.prompt_queues.pair2
+    : [];
+
+  const queuedP1 = queuesP1.filter((q) => q?.status === "queued").length;
+  const queuedP2 = queuesP2.filter((q) => q?.status === "queued").length;
+
+  const ghP1 = stateSnap?.github_actions?.pair1 || null;
+  const ghP2 = stateSnap?.github_actions?.pair2 || null;
+
+  const wakeupState = stateSnap?.wakeup_state || {};
+  const timerAudit = stateSnap?.timer_audit || {};
+  const nextWakeUtcMs = parseTs(wakeupState?.scheduled_for_utc);
+  const secsUntilWake =
+    nextWakeUtcMs != null
+      ? Math.max(0, Math.round((nextWakeUtcMs - nowTick) / 1000))
+      : typeof timerAudit?.seconds_until_next_wakeup === "number"
+      ? timerAudit.seconds_until_next_wakeup
+      : null;
+
+  const ledgerCounts = stateSnap?.dispatch_ledger?.dailyCounts || {};
+  const todayKeyStr = new Date(nowTick).toISOString().slice(0, 10);
+  const todayUploads =
+    typeof ledgerCounts[todayKeyStr] === "number"
+      ? ledgerCounts[todayKeyStr]
+      : Object.values(ledgerCounts).reduce(
+          (acc, v) => (typeof v === "number" ? acc + v : acc),
+          0
+        );
+
   const calendarText = asText(stateSnap?.calendar).slice(0, 6000);
   const consciousnessText = asText(stateSnap?.consciousness).slice(0, 6000);
 
+  const elapsedWaitSec =
+    pending > 0 && pendingStartedAt
+      ? Math.max(0, Math.floor((nowTick - pendingStartedAt) / 1000))
+      : 0;
+
+  const filteredMessages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return messages;
+    return messages.filter((m) => m.text.toLowerCase().includes(q));
+  }, [messages, searchQuery]);
+
   const rows = useMemo(() => {
-    const n = messages.length;
+    const n = filteredMessages.length;
     const out = new Array(n);
     let lastOwnId = null;
     for (let i = n - 1; i >= 0; i--) {
-      if (messages[i].role === "DK") {
-        lastOwnId = messages[i].id;
+      if (filteredMessages[i].role === "DK") {
+        lastOwnId = filteredMessages[i].id;
         break;
       }
     }
     const dividerCount = divider
-      ? messages.filter((m) => m.role === "PRAVAAH" && m.tsMs >= divider.ts).length
+      ? filteredMessages.filter(
+          (m) => m.role === "PRAVAAH" && m.tsMs >= divider.ts
+        ).length
       : 0;
     const joined = (a, b) =>
-      a.role === b.role && b.tsMs - a.tsMs <= GROUP_GAP_MS && dayKey(a.tsMs) === dayKey(b.tsMs);
+      a.role === b.role &&
+      b.tsMs - a.tsMs <= GROUP_GAP_MS &&
+      dayKey(a.tsMs) === dayKey(b.tsMs);
 
     for (let i = 0; i < n; i++) {
-      const m = messages[i];
-      const older = i > 0 ? messages[i - 1] : null;
-      const newer = i < n - 1 ? messages[i + 1] : null;
+      const m = filteredMessages[i];
+      const older = i > 0 ? filteredMessages[i - 1] : null;
+      const newer = i < n - 1 ? filteredMessages[i + 1] : null;
       out[n - 1 - i] = {
         item: m,
         olderSame: !!older && joined(older, m),
@@ -1700,7 +2159,7 @@ function PravaahChatScreen() {
       };
     }
     return out;
-  }, [messages, divider, nowTick]);
+  }, [filteredMessages, divider, nowTick]);
 
   const renderItem = useCallback(
     ({ item: row }) => (
@@ -1727,26 +2186,45 @@ function PravaahChatScreen() {
 
   const subline =
     pending > 0
-      ? "typing…"
+      ? elapsedWaitSec < 3
+        ? `sending to worker… (${elapsedWaitSec}s)`
+        : `waiting for Gemini & GitHub… (${elapsedWaitSec}s)`
       : syncing
-      ? "syncing…"
-      : awaitingInsights
-      ? "awaiting insights…"
+      ? "syncing telemetry…"
+      : activeTaskText
+      ? activeTaskText
+      : connection === "auth_error"
+      ? "Auth error · tap i -> Config to check secret"
       : connection === "offline"
       ? "Offline · showing saved chat"
       : connection === "unknown"
       ? "connecting…"
-      : insightsSnap?.label
-      ? `Active now · ${insightsSnap.label}`
-      : "Active now · awaiting insights";
+      : [
+          latencyMs != null ? `Live · ${latencyMs}ms` : "Live",
+          insightsSnap?.label || null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+
   const sublineColor =
-    pending > 0 || (connection === "online" && !syncing && !awaitingInsights)
+    connection === "auth_error"
+      ? theme.danger
+      : pending > 0 || activeTaskText
+      ? theme.warn
+      : connection === "online" && !syncing
       ? theme.online
-      : awaitingInsights
-      ? theme.accent
       : theme.textSecondary;
+
   const dotColor =
-    connection === "online" ? theme.online : connection === "offline" ? theme.offline : null;
+    pending > 0 || activeTaskText
+      ? theme.warn
+      : connection === "online"
+      ? theme.online
+      : connection === "auth_error"
+      ? theme.danger
+      : connection === "offline"
+      ? theme.offline
+      : null;
 
   const composerBottom = keyboardVisible ? 8 : Math.max(insets.bottom, 10);
 
@@ -1784,33 +2262,80 @@ function PravaahChatScreen() {
             style={styles.contactArea}
             onPress={() => {
               haptic("light");
+              setSheetTab("overview");
               syncFromWorker({ manual: true });
               setStatusOpen(true);
             }}
           >
             <Avatar
-              size={44}
+              size={42}
               theme={theme}
               gapColor={theme.header}
-              pulse={pending > 0 || syncing}
+              pulse={pending > 0 || syncing || !!activeTaskText}
               dotColor={dotColor}
             />
             <View style={styles.contactMeta}>
               <View style={styles.nameRow}>
-                <Text style={[styles.contactName, { color: theme.text }]}>pravaah</Text>
+                <Text style={[styles.contactName, { color: theme.text }]}>
+                  pravaah
+                </Text>
+                <View
+                  style={[
+                    styles.versionBadge,
+                    {
+                      backgroundColor: theme.surfaceAlt,
+                      borderColor: theme.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[styles.versionText, { color: theme.accent }]}
+                  >
+                    v2.1
+                  </Text>
+                </View>
                 {unreadCount > 0 ? (
                   <View style={styles.newPill}>
                     <GradientFill colors={theme.own} steps={8} />
-                    <Text style={[styles.newPillText, { color: theme.ownText }]}>
+                    <Text
+                      style={[styles.newPillText, { color: theme.ownText }]}
+                    >
                       {unreadCount} new
                     </Text>
                   </View>
                 ) : null}
               </View>
-              <Text style={[styles.contactSub, { color: sublineColor }]} numberOfLines={1}>
+              <Text
+                style={[styles.contactSub, { color: sublineColor }]}
+                numberOfLines={1}
+              >
                 {subline}
               </Text>
             </View>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              haptic("select");
+              setSearchOpen((v) => {
+                if (v) setSearchQuery("");
+                return !v;
+              });
+            }}
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.iconBtn,
+              {
+                backgroundColor: searchOpen
+                  ? theme.surface
+                  : theme.surfaceAlt,
+                borderColor: searchOpen ? theme.accent : "transparent",
+                borderWidth: searchOpen ? 1 : 0,
+                opacity: pressed ? 0.6 : 1,
+              },
+            ]}
+          >
+            <SearchIcon color={searchOpen ? theme.accent : theme.text} />
           </Pressable>
 
           <Pressable
@@ -1823,9 +2348,11 @@ function PravaahChatScreen() {
           >
             <ThemeIcon color={theme.text} />
           </Pressable>
+
           <Pressable
             onPress={() => {
               haptic("light");
+              setSheetTab("overview");
               syncFromWorker({ manual: true });
               setStatusOpen(true);
             }}
@@ -1839,6 +2366,151 @@ function PravaahChatScreen() {
           </Pressable>
         </View>
 
+        {/* ── Live Dual-Repo Telemetry Strip ─────────────────────────── */}
+        {stateSnap ? (
+          <Pressable
+            onPress={() => {
+              haptic("light");
+              setSheetTab("pipelines");
+              setStatusOpen(true);
+            }}
+            style={[
+              styles.telemetryBar,
+              {
+                backgroundColor: theme.surface,
+                borderBottomColor: theme.border,
+              },
+            ]}
+          >
+            <View style={styles.telemetryItem}>
+              <View
+                style={[
+                  styles.statusDot,
+                  {
+                    backgroundColor:
+                      ghP1?.status === "in_progress" ||
+                      ghP1?.status === "queued"
+                        ? theme.warn
+                        : theme.online,
+                  },
+                ]}
+              />
+              <Text
+                style={[styles.telemetryText, { color: theme.textSecondary }]}
+              >
+                P1{" "}
+                <Text style={{ color: theme.text, fontWeight: "700" }}>
+                  {readyP1}/{DRIVE_TARGET}
+                </Text>
+                {ghP1?.status && ghP1.status !== "completed"
+                  ? ` · ${ghP1.status}`
+                  : ""}
+              </Text>
+            </View>
+
+            <View
+              style={[styles.telemetrySep, { backgroundColor: theme.border }]}
+            />
+
+            <View style={styles.telemetryItem}>
+              <View
+                style={[
+                  styles.statusDot,
+                  {
+                    backgroundColor:
+                      ghP2?.status === "in_progress" ||
+                      ghP2?.status === "queued"
+                        ? theme.warn
+                        : theme.online,
+                  },
+                ]}
+              />
+              <Text
+                style={[styles.telemetryText, { color: theme.textSecondary }]}
+              >
+                P2{" "}
+                <Text style={{ color: theme.text, fontWeight: "700" }}>
+                  {readyP2}/{DRIVE_TARGET}
+                </Text>
+                {ghP2?.status && ghP2.status !== "completed"
+                  ? ` · ${ghP2.status}`
+                  : ""}
+              </Text>
+            </View>
+
+            <View
+              style={[styles.telemetrySep, { backgroundColor: theme.border }]}
+            />
+
+            <Text
+              style={[styles.telemetryText, { color: theme.accent }]}
+              numberOfLines={1}
+            >
+              {secsUntilWake != null
+                ? `⏱ ${formatDurationShort(secsUntilWake)}`
+                : "⏱ timer idle"}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {/* ── Active Task Banner (visible whenever waiting or runner active) ─ */}
+        {pending > 0 || activeTaskText ? (
+          <Pressable
+            onPress={() => {
+              haptic("light");
+              setSheetTab("pipelines");
+              setStatusOpen(true);
+            }}
+            style={[
+              styles.taskBanner,
+              {
+                backgroundColor: theme.surfaceAlt,
+                borderBottomColor: theme.border,
+              },
+            ]}
+          >
+            <ActivityIndicator size="small" color={theme.warn} />
+            <Text
+              style={[styles.taskBannerText, { color: theme.text }]}
+              numberOfLines={2}
+            >
+              {pending > 0
+                ? `Brain processing (${elapsedWaitSec}s) — waiting for Gemini / GitHub response…`
+                : `Active: ${activeTaskText}`}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {/* ── Search Bar ─────────────────────────────────────────────── */}
+        {searchOpen ? (
+          <View
+            style={[
+              styles.searchBar,
+              {
+                backgroundColor: theme.surface,
+                borderBottomColor: theme.border,
+              },
+            ]}
+          >
+            <TextInput
+              style={[styles.searchInput, { color: theme.text }]}
+              placeholder="Search saved messages…"
+              placeholderTextColor={theme.textMuted}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              autoFocus
+              returnKeyType="search"
+            />
+            {searchQuery.length > 0 ? (
+              <Pressable onPress={() => setSearchQuery("")} hitSlop={8}>
+                <Text style={[styles.searchClear, { color: theme.accent }]}>
+                  Clear
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+
         {/* ── Conversation ───────────────────────────────────────────── */}
         <View style={styles.flex}>
           <FlatList
@@ -1850,7 +2522,9 @@ function PravaahChatScreen() {
             extraData={expandedId}
             contentContainerStyle={styles.listContent}
             keyboardShouldPersistTaps="handled"
-            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+            keyboardDismissMode={
+              Platform.OS === "ios" ? "interactive" : "on-drag"
+            }
             onScroll={handleScroll}
             scrollEventThrottle={32}
             initialNumToRender={18}
@@ -1863,21 +2537,21 @@ function PravaahChatScreen() {
             }}
           />
 
-          {messages.length === 0 ? (
+          {filteredMessages.length === 0 ? (
             <View pointerEvents="none" style={styles.emptyWrap}>
-              <Avatar size={88} theme={theme} gapColor={theme.bg} />
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>pravaah</Text>
-              <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
-                Your direct line to the brain. Messages are saved on this phone, and proactive
-                updates show up here on their own.
+              <Avatar size={84} theme={theme} gapColor={theme.bg} />
+              <Text style={[styles.emptyTitle, { color: theme.text }]}>
+                {searchQuery ? "No matching messages" : "pravaah v2.1"}
               </Text>
-              <Text style={[styles.emptyHint, { color: theme.textMuted }]}>
-                Try “Wake check” below
+              <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
+                {searchQuery
+                  ? `Nothing matched "${searchQuery}".`
+                  : "Direct command line to your Dual-Repo Brain. Send a prompt or tap any quick chip below."}
               </Text>
             </View>
           ) : null}
 
-          {(!isAtBottom || unreadCount > 0) && messages.length > 0 ? (
+          {(!isAtBottom || unreadCount > 0) && filteredMessages.length > 0 ? (
             <Pressable
               onPress={jumpToLatest}
               style={({ pressed }) => [
@@ -1892,7 +2566,9 @@ function PravaahChatScreen() {
               {unreadCount > 0 ? (
                 <View style={styles.fabBadge}>
                   <GradientFill colors={theme.own} steps={8} />
-                  <Text style={[styles.fabBadgeText, { color: theme.ownText }]}>
+                  <Text
+                    style={[styles.fabBadgeText, { color: theme.ownText }]}
+                  >
                     {unreadCount > 99 ? "99+" : unreadCount}
                   </Text>
                 </View>
@@ -1917,6 +2593,9 @@ function PravaahChatScreen() {
             >
               <TypingDots color={theme.textSecondary} />
             </View>
+            <Text style={[styles.typingWaitText, { color: theme.textMuted }]}>
+              {elapsedWaitSec}s
+            </Text>
           </View>
         ) : null}
 
@@ -1932,21 +2611,59 @@ function PravaahChatScreen() {
               {QUICK_PROMPTS.map((q) => (
                 <Pressable
                   key={q.label}
+                  disabled={pending > 0}
                   onPress={() => handleSend(q.text)}
                   style={({ pressed }) => [
                     styles.quickChip,
                     {
                       backgroundColor: theme.surface,
                       borderColor: theme.border,
-                      opacity: pressed ? 0.6 : 1,
+                      opacity: pending > 0 ? 0.45 : pressed ? 0.6 : 1,
                     },
                   ]}
                 >
-                  <View style={[styles.quickDot, { backgroundColor: theme.accent }]} />
-                  <Text style={[styles.quickText, { color: theme.text }]}>{q.label}</Text>
+                  <Text style={[styles.quickText, { color: theme.text }]}>
+                    {q.label}
+                  </Text>
                 </Pressable>
               ))}
             </ScrollView>
+          </View>
+        ) : null}
+
+        {/* ── Reply Preview Bar ──────────────────────────────────────── */}
+        {replyTo ? (
+          <View
+            style={[
+              styles.replyBar,
+              {
+                backgroundColor: theme.surface,
+                borderTopColor: theme.border,
+              },
+            ]}
+          >
+            <View
+              style={[styles.replyAccent, { backgroundColor: theme.accent }]}
+            />
+            <View style={styles.flex}>
+              <Text
+                style={[styles.replyWho, { color: theme.accent }]}
+                numberOfLines={1}
+              >
+                Replying to {replyTo.role === "DK" ? "yourself" : "pravaah"}
+              </Text>
+              <Text
+                style={[styles.replySnippet, { color: theme.textSecondary }]}
+                numberOfLines={1}
+              >
+                {replyTo.text}
+              </Text>
+            </View>
+            <Pressable onPress={() => setReplyTo(null)} hitSlop={8}>
+              <Text style={[styles.replyClose, { color: theme.textMuted }]}>
+                ✕
+              </Text>
+            </Pressable>
           </View>
         ) : null}
 
@@ -1960,12 +2677,19 @@ function PravaahChatScreen() {
           <View
             style={[
               styles.inputWrap,
-              { backgroundColor: theme.inputBg, borderColor: theme.inputBorder },
+              {
+                backgroundColor: theme.inputBg,
+                borderColor: theme.inputBorder,
+              },
             ]}
           >
             <TextInput
               style={[styles.input, { color: theme.text }]}
-              placeholder="Message…"
+              placeholder={
+                pending > 0
+                  ? "Waiting for reply before next send…"
+                  : "Command or message…"
+              }
               placeholderTextColor={theme.textMuted}
               value={draft}
               onChangeText={setDraft}
@@ -1989,21 +2713,25 @@ function PravaahChatScreen() {
             >
               <Pressable
                 onPress={() => handleSend()}
-                disabled={!hasText}
+                disabled={!canSend}
                 hitSlop={6}
                 style={({ pressed }) => [
                   styles.sendBtn,
                   {
-                    backgroundColor: hasText ? "transparent" : theme.surfaceAlt,
+                    backgroundColor: canSend
+                      ? "transparent"
+                      : theme.surfaceAlt,
                     opacity: pressed ? 0.7 : 1,
                   },
                 ]}
               >
-                {hasText ? <GradientFill colors={theme.own} steps={10} /> : null}
+                {canSend ? (
+                  <GradientFill colors={theme.own} steps={10} />
+                ) : null}
                 <Text
                   style={[
                     styles.sendArrow,
-                    { color: hasText ? theme.ownText : theme.textMuted },
+                    { color: canSend ? theme.ownText : theme.textMuted },
                   ]}
                 >
                   ↑
@@ -2021,14 +2749,25 @@ function PravaahChatScreen() {
         animationType="fade"
         onRequestClose={() => setActionItem(null)}
       >
-        <View style={[styles.backdrop, { backgroundColor: theme.overlay, justifyContent: "center" }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setActionItem(null)} />
+        <View
+          style={[
+            styles.backdrop,
+            { backgroundColor: theme.overlay, justifyContent: "center" },
+          ]}
+        >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setActionItem(null)}
+          />
           {actionItem ? (
             <View style={styles.actionWrap}>
               <View
                 style={[
                   styles.reactionBar,
-                  { backgroundColor: theme.sheet, borderColor: theme.border },
+                  {
+                    backgroundColor: theme.sheet,
+                    borderColor: theme.border,
+                  },
                 ]}
               >
                 {REACTIONS.map((emo) => (
@@ -2041,7 +2780,9 @@ function PravaahChatScreen() {
                     }}
                     style={({ pressed }) => [
                       styles.reactionBtn,
-                      actionItem.reaction === emo && { backgroundColor: theme.surfaceAlt },
+                      actionItem.reaction === emo && {
+                        backgroundColor: theme.surfaceAlt,
+                      },
                       { opacity: pressed ? 0.6 : 1 },
                     ]}
                   >
@@ -2053,7 +2794,10 @@ function PravaahChatScreen() {
               <View
                 style={[
                   styles.actionCard,
-                  { backgroundColor: theme.sheet, borderColor: theme.border },
+                  {
+                    backgroundColor: theme.sheet,
+                    borderColor: theme.border,
+                  },
                 ]}
               >
                 <Text
@@ -2062,8 +2806,23 @@ function PravaahChatScreen() {
                 >
                   {actionItem.text}
                 </Text>
-                <View style={[styles.actionSep, { backgroundColor: theme.border }]} />
-                {actionItem.role === "DK" && actionItem.status === "failed" ? (
+                <View
+                  style={[styles.actionSep, { backgroundColor: theme.border }]}
+                />
+                <Pressable
+                  style={styles.actionRow}
+                  onPress={() => {
+                    setReplyTo(actionItem);
+                    setActionItem(null);
+                  }}
+                >
+                  <Text style={[styles.actionLabel, { color: theme.accent }]}>
+                    Reply / Quote
+                  </Text>
+                </Pressable>
+                {actionItem.role === "DK" &&
+                actionItem.status === "failed" &&
+                pending === 0 ? (
                   <Pressable
                     style={styles.actionRow}
                     onPress={() => {
@@ -2072,14 +2831,31 @@ function PravaahChatScreen() {
                       retryMessage(id);
                     }}
                   >
-                    <Text style={[styles.actionLabel, { color: theme.accent }]}>Retry send</Text>
+                    <Text style={[styles.actionLabel, { color: theme.accent }]}>
+                      Retry send
+                    </Text>
                   </Pressable>
                 ) : null}
-                <Pressable style={styles.actionRow} onPress={() => shareMessage(actionItem)}>
-                  <Text style={[styles.actionLabel, { color: theme.text }]}>Share text</Text>
+                <Pressable
+                  style={styles.actionRow}
+                  onPress={() => shareMessage(actionItem)}
+                >
+                  <Text style={[styles.actionLabel, { color: theme.text }]}>
+                    Share / Copy text
+                  </Text>
                 </Pressable>
-                <Pressable style={styles.actionRow} onPress={() => setActionItem(null)}>
-                  <Text style={[styles.actionLabel, { color: theme.textSecondary }]}>Close</Text>
+                <Pressable
+                  style={styles.actionRow}
+                  onPress={() => setActionItem(null)}
+                >
+                  <Text
+                    style={[
+                      styles.actionLabel,
+                      { color: theme.textSecondary },
+                    ]}
+                  >
+                    Close
+                  </Text>
                 </Pressable>
               </View>
             </View>
@@ -2087,15 +2863,23 @@ function PravaahChatScreen() {
         </View>
       </Modal>
 
-      {/* ── Brain status sheet ───────────────────────────────────────── */}
+      {/* ── Brain Command Deck Sheet ─────────────────────────────────── */}
       <Modal
         visible={statusOpen}
         transparent
         animationType="slide"
         onRequestClose={() => setStatusOpen(false)}
       >
-        <View style={[styles.backdrop, { backgroundColor: theme.overlay, justifyContent: "flex-end" }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setStatusOpen(false)} />
+        <View
+          style={[
+            styles.backdrop,
+            { backgroundColor: theme.overlay, justifyContent: "flex-end" },
+          ]}
+        >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setStatusOpen(false)}
+          />
           <View
             style={[
               styles.sheet,
@@ -2109,16 +2893,70 @@ function PravaahChatScreen() {
             <View style={[styles.grab, { backgroundColor: theme.border }]} />
 
             <View style={styles.sheetHead}>
-              <Avatar size={50} theme={theme} gapColor={theme.sheet} dotColor={dotColor} />
+              <Avatar
+                size={48}
+                theme={theme}
+                gapColor={theme.sheet}
+                dotColor={dotColor}
+              />
               <View style={styles.sheetHeadMeta}>
-                <Text style={[styles.sheetTitle, { color: theme.text }]}>Pravaah Brain</Text>
-                <Text style={[styles.sheetSub, { color: sublineColor }]} numberOfLines={1}>
+                <Text style={[styles.sheetTitle, { color: theme.text }]}>
+                  Pravaah Command Deck
+                </Text>
+                <Text
+                  style={[styles.sheetSub, { color: sublineColor }]}
+                  numberOfLines={1}
+                >
                   {subline}
                 </Text>
               </View>
               <Pressable onPress={() => setStatusOpen(false)} hitSlop={10}>
-                <Text style={[styles.sheetDone, { color: theme.accent }]}>Done</Text>
+                <Text style={[styles.sheetDone, { color: theme.accent }]}>
+                  Done
+                </Text>
               </Pressable>
+            </View>
+
+            {/* ── Sheet Tabs ─────────────────────────────────────────── */}
+            <View
+              style={[
+                styles.tabBar,
+                {
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                },
+              ]}
+            >
+              {[
+                { key: "overview", label: "Overview" },
+                { key: "pipelines", label: "Pipelines" },
+                { key: "memory", label: "Memory" },
+                { key: "config", label: "Config" },
+              ].map((t) => {
+                const active = sheetTab === t.key;
+                return (
+                  <Pressable
+                    key={t.key}
+                    onPress={() => {
+                      haptic("select");
+                      setSheetTab(t.key);
+                    }}
+                    style={[
+                      styles.tabPill,
+                      active && { backgroundColor: theme.surfaceAlt },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.tabText,
+                        { color: active ? theme.accent : theme.textSecondary },
+                      ]}
+                    >
+                      {t.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
 
             <ScrollView
@@ -2126,132 +2964,567 @@ function PravaahChatScreen() {
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
             >
-              <View style={styles.kpiRow}>
-                <View style={[styles.kpiBox, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-                  <Text style={[styles.kpiNum, { color: theme.text }]}>
-                    {readyCount}/{DRIVE_TARGET}
-                  </Text>
-                  <Text style={[styles.kpiLbl, { color: theme.textSecondary }]}>Drive stockpile</Text>
-                  <View style={styles.pipRow}>
-                    {Array.from({ length: DRIVE_TARGET }, (_, i) => (
-                      <View
-                        key={i}
+              {sheetTab === "overview" ? (
+                <>
+                  {/* Dual-Repo Stockpile KPIs */}
+                  <View style={styles.kpiRow}>
+                    <View
+                      style={[
+                        styles.kpiBox,
+                        {
+                          backgroundColor: theme.surface,
+                          borderColor: theme.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[styles.kpiTag, { color: theme.accent }]}
+                      >
+                        PAIR 1 · PRAVAAH
+                      </Text>
+                      <Text style={[styles.kpiNum, { color: theme.text }]}>
+                        {readyP1}/{DRIVE_TARGET}
+                      </Text>
+                      <Text
                         style={[
-                          styles.pip,
-                          i >= readyCount && { backgroundColor: theme.surfaceAlt },
+                          styles.kpiLbl,
+                          { color: theme.textSecondary },
                         ]}
                       >
-                        {i < readyCount ? <GradientFill colors={theme.own} steps={6} /> : null}
+                        Drive ready · {queuedP1} queued
+                      </Text>
+                      <View style={styles.pipRow}>
+                        {Array.from({ length: DRIVE_TARGET }, (_, i) => (
+                          <View
+                            key={i}
+                            style={[
+                              styles.pip,
+                              i >= readyP1 && {
+                                backgroundColor: theme.surfaceAlt,
+                              },
+                            ]}
+                          >
+                            {i < readyP1 ? (
+                              <GradientFill colors={theme.own} steps={6} />
+                            ) : null}
+                          </View>
+                        ))}
                       </View>
-                    ))}
-                  </View>
-                </View>
-                <View style={[styles.kpiBox, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-                  <Text style={[styles.kpiNum, { color: theme.text }]}>{queuedCount}</Text>
-                  <Text style={[styles.kpiLbl, { color: theme.textSecondary }]}>Queued prompts</Text>
-                </View>
-              </View>
+                    </View>
 
-              <View style={[styles.infoCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-                <Text style={[styles.infoHeading, { color: theme.textMuted }]}>LATEST INSIGHTS</Text>
-                <Text style={[styles.infoCopy, { color: theme.text }]}>
-                  {insightsSnap?.label
-                    ? `${insightsSnap.label}  ·  updated ${formatClock(insightsSnap.updatedAt || Date.now())}`
-                    : "Nothing pulled yet. Tap “Pull insights” in the chat."}
-                </Text>
-              </View>
-
-              {calendarText ? (
-                <View style={[styles.infoCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-                  <Text style={[styles.infoHeading, { color: theme.textMuted }]}>
-                    CALENDAR & NEXT WAKEUP
-                  </Text>
-                  <Text style={[styles.infoCopy, { color: theme.text }]}>{calendarText}</Text>
-                </View>
-              ) : null}
-
-              {consciousnessText ? (
-                <View style={[styles.infoCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-                  <Text style={[styles.infoHeading, { color: theme.textMuted }]}>CONSCIOUSNESS</Text>
-                  <Text style={[styles.infoCopy, { color: theme.text }]}>{consciousnessText}</Text>
-                </View>
-              ) : null}
-
-              <View style={[styles.infoCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-                <Text style={[styles.infoHeading, { color: theme.textMuted }]}>APPEARANCE</Text>
-                <View style={styles.swatchGrid}>
-                  {THEME_PREFS.map((k) => {
-                    const on = themePref === k;
-                    const t = k === "auto" ? null : THEMES[k];
-                    return (
-                      <Pressable
-                        key={k}
-                        onPress={() => changeTheme(k)}
-                        style={({ pressed }) => [
-                          styles.swatchCard,
-                          {
-                            borderColor: on ? theme.accent : theme.border,
-                            borderWidth: on ? 1.5 : StyleSheet.hairlineWidth,
-                            backgroundColor: theme.sheet,
-                            opacity: pressed ? 0.7 : 1,
-                          },
+                    <View
+                      style={[
+                        styles.kpiBox,
+                        {
+                          backgroundColor: theme.surface,
+                          borderColor: theme.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[styles.kpiTag, { color: theme.accent }]}
+                      >
+                        PAIR 2 · BOUNCY
+                      </Text>
+                      <Text style={[styles.kpiNum, { color: theme.text }]}>
+                        {readyP2}/{DRIVE_TARGET}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.kpiLbl,
+                          { color: theme.textSecondary },
                         ]}
                       >
-                        <View style={styles.swatchPreview}>
-                          {t ? (
-                            <View style={[styles.swatchBase, { backgroundColor: t.bg }]}>
-                              <View style={[styles.swatchIn, { backgroundColor: t.incoming }]} />
-                              <View style={[styles.swatchOut, { overflow: "hidden" }]}>
-                                <GradientFill colors={t.own} steps={6} />
-                              </View>
-                            </View>
-                          ) : (
-                            <View style={[styles.swatchBase, { flexDirection: "row", padding: 0 }]}>
-                              <View style={{ flex: 1, backgroundColor: THEMES.obsidian.bg }} />
-                              <View style={{ flex: 1, backgroundColor: THEMES.ivory.bg }} />
-                            </View>
-                          )}
-                        </View>
-                        <Text
-                          style={[
-                            styles.swatchLabel,
-                            { color: on ? theme.text : theme.textSecondary },
-                          ]}
-                        >
-                          {k === "auto" ? "Auto" : THEMES[k].label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
+                        Drive ready · {queuedP2} queued
+                      </Text>
+                      <View style={styles.pipRow}>
+                        {Array.from({ length: DRIVE_TARGET }, (_, i) => (
+                          <View
+                            key={i}
+                            style={[
+                              styles.pip,
+                              i >= readyP2 && {
+                                backgroundColor: theme.surfaceAlt,
+                              },
+                            ]}
+                          >
+                            {i < readyP2 ? (
+                              <GradientFill colors={theme.own} steps={6} />
+                            ) : null}
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  </View>
 
-              <Pressable
-                onPress={() => syncFromWorker({ manual: true })}
-                style={({ pressed }) => [styles.primaryBtn, { opacity: pressed ? 0.8 : 1 }]}
-              >
-                <GradientFill colors={theme.own} steps={12} />
-                {syncing ? (
-                  <ActivityIndicator color={theme.ownText} />
-                ) : (
-                  <Text style={[styles.primaryBtnText, { color: theme.ownText }]}>Sync now</Text>
-                )}
-              </Pressable>
+                  {/* Timer & Ledger Telemetry */}
+                  <View
+                    style={[
+                      styles.infoCard,
+                      {
+                        backgroundColor: theme.surface,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.infoHeading,
+                        { color: theme.textMuted },
+                      ]}
+                    >
+                      QSTASH HEARTBEAT & DAILY LEDGER
+                    </Text>
+                    <Text style={[styles.infoCopy, { color: theme.text }]}>
+                      {secsUntilWake != null
+                        ? `Next wakeup in ${formatDurationShort(
+                            secsUntilWake
+                          )}${
+                            nextWakeUtcMs
+                              ? ` (${formatClock(nextWakeUtcMs)} IST)`
+                              : ""
+                          }`
+                        : timerAudit?.reason || "No scheduled wakeup recorded"}
+                      {`\nDaily ledger dispatches: ${todayUploads}`}
+                    </Text>
+                  </View>
 
-              <Pressable
-                onPress={clearChat}
-                style={({ pressed }) => [
-                  styles.ghostBtn,
-                  { borderColor: theme.danger, opacity: pressed ? 0.6 : 1 },
-                ]}
-              >
-                <Text style={[styles.ghostBtnText, { color: theme.danger }]}>
-                  Clear chat history on this phone
-                </Text>
-              </Pressable>
+                  {/* Latest Insights */}
+                  <View
+                    style={[
+                      styles.infoCard,
+                      {
+                        backgroundColor: theme.surface,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.infoHeading,
+                        { color: theme.textMuted },
+                      ]}
+                    >
+                      LATEST INSIGHTS
+                    </Text>
+                    <Text style={[styles.infoCopy, { color: theme.text }]}>
+                      {insightsSnap?.label
+                        ? `${insightsSnap.label} · updated ${formatClock(
+                            insightsSnap.updatedAt || Date.now()
+                          )}`
+                        : "No metrics pulled yet. Tap “Pull insights” in the chat."}
+                    </Text>
+                  </View>
+
+                  <Pressable
+                    onPress={() => syncFromWorker({ manual: true })}
+                    style={({ pressed }) => [
+                      styles.primaryBtn,
+                      { opacity: pressed ? 0.8 : 1 },
+                    ]}
+                  >
+                    <GradientFill colors={theme.own} steps={12} />
+                    {syncing ? (
+                      <ActivityIndicator color={theme.ownText} />
+                    ) : (
+                      <Text
+                        style={[
+                          styles.primaryBtnText,
+                          { color: theme.ownText },
+                        ]}
+                      >
+                        Sync telemetry now
+                      </Text>
+                    )}
+                  </Pressable>
+                </>
+              ) : null}
+
+              {sheetTab === "pipelines" ? (
+                <>
+                  {/* GitHub Runners */}
+                  <View
+                    style={[
+                      styles.infoCard,
+                      {
+                        backgroundColor: theme.surface,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.infoHeading,
+                        { color: theme.textMuted },
+                      ]}
+                    >
+                      GITHUB ACTIONS RUNNERS
+                    </Text>
+                    <Text style={[styles.infoCopy, { color: theme.text }]}>
+                      {`Pair 1 (pravaah): ${ghP1?.status || "unknown"}${
+                        ghP1?.conclusion ? ` (${ghP1.conclusion})` : ""
+                      }\nPair 2 (bouncy): ${ghP2?.status || "unknown"}${
+                        ghP2?.conclusion ? ` (${ghP2.conclusion})` : ""
+                      }`}
+                    </Text>
+                  </View>
+
+                  {/* Store Room Inventory */}
+                  <View
+                    style={[
+                      styles.infoCard,
+                      {
+                        backgroundColor: theme.surface,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.infoHeading,
+                        { color: theme.textMuted },
+                      ]}
+                    >
+                      STORE ROOM · READY IN DRIVE
+                    </Text>
+                    {pair1Store.length === 0 && pair2Store.length === 0 ? (
+                      <Text
+                        style={[
+                          styles.infoCopy,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        No rendered videos in store room right now.
+                      </Text>
+                    ) : (
+                      <Text style={[styles.infoCopy, { color: theme.text }]}>
+                        {[
+                          ...pair1Store.map(
+                            (v, i) =>
+                              `[P1 #${i + 1}] ${
+                                v?.title || v?.topic || v?.id || "Video"
+                              } (${v?.status || "?"})`
+                          ),
+                          ...pair2Store.map(
+                            (v, i) =>
+                              `[P2 #${i + 1}] ${
+                                v?.title || v?.topic || v?.id || "Simulation"
+                              } (${v?.status || "?"})`
+                          ),
+                        ].join("\n")}
+                      </Text>
+                    )}
+                  </View>
+
+                  {/* Queued Prompts */}
+                  <View
+                    style={[
+                      styles.infoCard,
+                      {
+                        backgroundColor: theme.surface,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.infoHeading,
+                        { color: theme.textMuted },
+                      ]}
+                    >
+                      PROMPT QUEUES ({queuedP1 + queuedP2} QUEUED)
+                    </Text>
+                    {queuesP1.length === 0 && queuesP2.length === 0 ? (
+                      <Text
+                        style={[
+                          styles.infoCopy,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        Prompt queues are currently empty.
+                      </Text>
+                    ) : (
+                      <Text style={[styles.infoCopy, { color: theme.text }]}>
+                        {[
+                          ...queuesP1
+                            .slice(0, 6)
+                            .map(
+                              (q, i) =>
+                                `[P1] ${i + 1}. ${
+                                  q?.topic || q?.prompt || q?.title || "Prompt"
+                                } · ${q?.status || "queued"}`
+                            ),
+                          ...queuesP2
+                            .slice(0, 6)
+                            .map(
+                              (q, i) =>
+                                `[P2] ${i + 1}. ${
+                                  q?.topic || q?.prompt || q?.title || "Prompt"
+                                } · ${q?.status || "queued"}`
+                            ),
+                        ].join("\n")}
+                      </Text>
+                    )}
+                  </View>
+                </>
+              ) : null}
+
+              {sheetTab === "memory" ? (
+                <>
+                  <View
+                    style={[
+                      styles.infoCard,
+                      {
+                        backgroundColor: theme.surface,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.infoHeading,
+                        { color: theme.textMuted },
+                      ]}
+                    >
+                      CALENDAR & SCHEDULE
+                    </Text>
+                    <Text style={[styles.infoCopy, { color: theme.text }]}>
+                      {calendarText || "No calendar data synced yet."}
+                    </Text>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.infoCard,
+                      {
+                        backgroundColor: theme.surface,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.infoHeading,
+                        { color: theme.textMuted },
+                      ]}
+                    >
+                      CONSCIOUSNESS SNAPSHOT
+                    </Text>
+                    <Text style={[styles.infoCopy, { color: theme.text }]}>
+                      {consciousnessText ||
+                        "No consciousness snapshot synced yet."}
+                    </Text>
+                  </View>
+                </>
+              ) : null}
+
+              {sheetTab === "config" ? (
+                <>
+                  {/* Endpoint & Secret */}
+                  <View
+                    style={[
+                      styles.infoCard,
+                      {
+                        backgroundColor: theme.surface,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.infoHeading,
+                        { color: theme.textMuted },
+                      ]}
+                    >
+                      WORKER CONNECTION
+                    </Text>
+                    <Text
+                      style={[
+                        styles.fieldLabel,
+                        { color: theme.textSecondary },
+                      ]}
+                    >
+                      Worker Base URL
+                    </Text>
+                    <TextInput
+                      style={[
+                        styles.configInput,
+                        {
+                          color: theme.text,
+                          backgroundColor: theme.sheet,
+                          borderColor: theme.border,
+                        },
+                      ]}
+                      value={draftUrl}
+                      onChangeText={setDraftUrl}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      placeholder="https://...workers.dev"
+                      placeholderTextColor={theme.textMuted}
+                    />
+
+                    <Text
+                      style={[
+                        styles.fieldLabel,
+                        { color: theme.textSecondary, marginTop: 6 },
+                      ]}
+                    >
+                      X-Pravaah-Secret
+                    </Text>
+                    <TextInput
+                      style={[
+                        styles.configInput,
+                        {
+                          color: theme.text,
+                          backgroundColor: theme.sheet,
+                          borderColor: theme.border,
+                        },
+                      ]}
+                      value={draftSecret}
+                      onChangeText={setDraftSecret}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      secureTextEntry
+                      placeholder="pravaah_cb_..."
+                      placeholderTextColor={theme.textMuted}
+                    />
+
+                    <Pressable
+                      onPress={saveWorkerConfig}
+                      style={({ pressed }) => [
+                        styles.primaryBtn,
+                        { marginTop: 8, opacity: pressed ? 0.8 : 1 },
+                      ]}
+                    >
+                      <GradientFill colors={theme.own} steps={12} />
+                      <Text
+                        style={[
+                          styles.primaryBtnText,
+                          { color: theme.ownText },
+                        ]}
+                      >
+                        Save & test connection
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {/* Appearance */}
+                  <View
+                    style={[
+                      styles.infoCard,
+                      {
+                        backgroundColor: theme.surface,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.infoHeading,
+                        { color: theme.textMuted },
+                      ]}
+                    >
+                      APPEARANCE
+                    </Text>
+                    <View style={styles.swatchGrid}>
+                      {THEME_PREFS.map((k) => {
+                        const on = themePref === k;
+                        const t = k === "auto" ? null : THEMES[k];
+                        return (
+                          <Pressable
+                            key={k}
+                            onPress={() => changeTheme(k)}
+                            style={({ pressed }) => [
+                              styles.swatchCard,
+                              {
+                                borderColor: on ? theme.accent : theme.border,
+                                borderWidth: on ? 1.5 : StyleSheet.hairlineWidth,
+                                backgroundColor: theme.sheet,
+                                opacity: pressed ? 0.7 : 1,
+                              },
+                            ]}
+                          >
+                            <View style={styles.swatchPreview}>
+                              {t ? (
+                                <View
+                                  style={[
+                                    styles.swatchBase,
+                                    { backgroundColor: t.bg },
+                                  ]}
+                                >
+                                  <View
+                                    style={[
+                                      styles.swatchIn,
+                                      { backgroundColor: t.incoming },
+                                    ]}
+                                  />
+                                  <View
+                                    style={[
+                                      styles.swatchOut,
+                                      { overflow: "hidden" },
+                                    ]}
+                                  >
+                                    <GradientFill colors={t.own} steps={6} />
+                                  </View>
+                                </View>
+                              ) : (
+                                <View
+                                  style={[
+                                    styles.swatchBase,
+                                    { flexDirection: "row", padding: 0 },
+                                  ]}
+                                >
+                                  <View
+                                    style={{
+                                      flex: 1,
+                                      backgroundColor: THEMES.obsidian.bg,
+                                    }}
+                                  />
+                                  <View
+                                    style={{
+                                      flex: 1,
+                                      backgroundColor: THEMES.ivory.bg,
+                                    }}
+                                  />
+                                </View>
+                              )}
+                            </View>
+                            <Text
+                              style={[
+                                styles.swatchLabel,
+                                {
+                                  color: on
+                                    ? theme.text
+                                    : theme.textSecondary,
+                                },
+                              ]}
+                            >
+                              {k === "auto" ? "Auto" : THEMES[k].label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  <Pressable
+                    onPress={clearChat}
+                    style={({ pressed }) => [
+                      styles.ghostBtn,
+                      { borderColor: theme.danger, opacity: pressed ? 0.6 : 1 },
+                    ]}
+                  >
+                    <Text
+                      style={[styles.ghostBtnText, { color: theme.danger }]}
+                    >
+                      Clear chat history on this phone
+                    </Text>
+                  </Pressable>
+                </>
+              ) : null}
 
               <Text style={[styles.footnote, { color: theme.textMuted }]}>
-                Chat history is stored on this device. Reactions stay on this phone.
+                Chat history & config are stored locally on this device.
               </Text>
             </ScrollView>
           </View>
@@ -2283,13 +3556,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 10,
+    gap: 8,
   },
-  contactArea: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12 },
+  contactArea: { flex: 1, flexDirection: "row", alignItems: "center", gap: 11 },
   contactMeta: { flex: 1 },
-  nameRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   contactName: { fontSize: 17, fontWeight: "700", letterSpacing: 0.6 },
-  contactSub: { fontSize: 12.5, marginTop: 1, fontWeight: "500", letterSpacing: 0.1 },
+  versionBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  versionText: { fontSize: 10, fontWeight: "800", letterSpacing: 0.4 },
+  contactSub: {
+    fontSize: 12,
+    marginTop: 1.5,
+    fontWeight: "500",
+    letterSpacing: 0.1,
+  },
   newPill: {
     paddingHorizontal: 8,
     paddingVertical: 2,
@@ -2298,17 +3583,61 @@ const styles = StyleSheet.create({
   },
   newPillText: { fontSize: 10.5, fontWeight: "800" },
   iconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
   },
 
+  telemetryBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  telemetryItem: { flexDirection: "row", alignItems: "center", gap: 6 },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  telemetryText: { fontSize: 11.5, fontWeight: "600", letterSpacing: 0.2 },
+  telemetrySep: { width: 1, height: 12 },
+
+  taskBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  taskBannerText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "600",
+    lineHeight: 16,
+  },
+
+  searchBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+  searchInput: { flex: 1, fontSize: 14, paddingVertical: 2 },
+  searchClear: { fontSize: 12.5, fontWeight: "700" },
+
   listContent: { paddingTop: 10, paddingBottom: 14, paddingHorizontal: 10 },
 
   dayWrap: { alignItems: "center", marginVertical: 14 },
-  dayText: { fontSize: 10.5, fontWeight: "700", letterSpacing: 1.2, textTransform: "uppercase" },
+  dayText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    letterSpacing: 1.2,
+    textTransform: "uppercase",
+  },
   dividerWrap: {
     flexDirection: "row",
     alignItems: "center",
@@ -2321,14 +3650,14 @@ const styles = StyleSheet.create({
 
   row: { flexDirection: "row", alignItems: "flex-end" },
   avatarSlot: { width: 32, justifyContent: "flex-end" },
-  column: { maxWidth: "78%" },
+  column: { maxWidth: "80%" },
   bubbleWrap: { position: "relative" },
   bubble: {
     overflow: "hidden",
     paddingHorizontal: 14,
     paddingVertical: 9,
   },
-  msgText: { fontSize: 15.5, lineHeight: 21 },
+  msgText: { fontSize: 15.5, lineHeight: 21.5 },
   tagRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 },
   tagPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
   tagText: { fontSize: 10.5, fontWeight: "700", letterSpacing: 0.3 },
@@ -2350,9 +3679,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 36,
     gap: 10,
   },
-  emptyTitle: { fontSize: 22, fontWeight: "700", marginTop: 8, letterSpacing: 0.6 },
+  emptyTitle: {
+    fontSize: 22,
+    fontWeight: "700",
+    marginTop: 8,
+    letterSpacing: 0.6,
+  },
   emptySub: { fontSize: 14, lineHeight: 20, textAlign: "center" },
-  emptyHint: { fontSize: 12.5, marginTop: 6, fontWeight: "600" },
 
   fab: {
     position: "absolute",
@@ -2386,7 +3719,7 @@ const styles = StyleSheet.create({
 
   typingRow: {
     flexDirection: "row",
-    alignItems: "flex-end",
+    alignItems: "center",
     gap: 6,
     paddingHorizontal: 10,
     paddingBottom: 6,
@@ -2397,6 +3730,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth,
   },
+  typingWaitText: { fontSize: 11, fontWeight: "600", marginLeft: 2 },
   dotsRow: { flexDirection: "row", gap: 5, alignItems: "center", height: 14 },
 
   quickWrap: { paddingTop: 6, paddingBottom: 2 },
@@ -2404,14 +3738,25 @@ const styles = StyleSheet.create({
   quickChip: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 13,
+    paddingVertical: 7.5,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  quickDot: { width: 5, height: 5, borderRadius: 3 },
-  quickText: { fontSize: 13, fontWeight: "600", letterSpacing: 0.2 },
+  quickText: { fontSize: 12.5, fontWeight: "600", letterSpacing: 0.2 },
+
+  replyBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+  replyAccent: { width: 3, height: 28, borderRadius: 2 },
+  replyWho: { fontSize: 11.5, fontWeight: "700" },
+  replySnippet: { fontSize: 12.5, marginTop: 1 },
+  replyClose: { fontSize: 15, fontWeight: "700", paddingHorizontal: 4 },
 
   composer: { paddingHorizontal: 10, paddingTop: 6 },
   inputWrap: {
@@ -2461,7 +3806,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  reactionBtnEmoji: { fontSize: 26 },
+  reactionBtnEmoji: { fontSize: 24 },
   actionCard: {
     borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth,
@@ -2469,24 +3814,52 @@ const styles = StyleSheet.create({
   },
   actionPreview: { fontSize: 14, lineHeight: 20, padding: 16 },
   actionSep: { height: StyleSheet.hairlineWidth },
-  actionRow: { paddingVertical: 15, paddingHorizontal: 16 },
-  actionLabel: { fontSize: 16, fontWeight: "600" },
+  actionRow: { paddingVertical: 14, paddingHorizontal: 16 },
+  actionLabel: { fontSize: 15.5, fontWeight: "600" },
 
   sheet: {
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderWidth: StyleSheet.hairlineWidth,
-    maxHeight: "86%",
+    maxHeight: "88%",
     paddingHorizontal: 18,
     paddingTop: 10,
   },
-  grab: { alignSelf: "center", width: 40, height: 4, borderRadius: 2, marginBottom: 14 },
-  sheetHead: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 },
+  grab: {
+    alignSelf: "center",
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    marginBottom: 12,
+  },
+  sheetHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 12,
+  },
   sheetHeadMeta: { flex: 1 },
-  sheetTitle: { fontSize: 19, fontWeight: "700", letterSpacing: 0.3 },
-  sheetSub: { fontSize: 12.5, marginTop: 2, fontWeight: "500" },
+  sheetTitle: { fontSize: 18.5, fontWeight: "700", letterSpacing: 0.3 },
+  sheetSub: { fontSize: 12, marginTop: 2, fontWeight: "500" },
   sheetDone: { fontSize: 16, fontWeight: "700" },
-  sheetBody: { gap: 12, paddingBottom: 8 },
+
+  tabBar: {
+    flexDirection: "row",
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 4,
+    marginBottom: 12,
+    gap: 4,
+  },
+  tabPill: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 10,
+    alignItems: "center",
+  },
+  tabText: { fontSize: 12.5, fontWeight: "700", letterSpacing: 0.2 },
+
+  sheetBody: { gap: 12, paddingBottom: 10 },
 
   kpiRow: { flexDirection: "row", gap: 10 },
   kpiBox: {
@@ -2494,10 +3867,11 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
     padding: 14,
-    gap: 4,
+    gap: 3,
   },
-  kpiNum: { fontSize: 28, fontWeight: "700" },
-  kpiLbl: { fontSize: 12, fontWeight: "600" },
+  kpiTag: { fontSize: 10, fontWeight: "800", letterSpacing: 0.9 },
+  kpiNum: { fontSize: 26, fontWeight: "700", marginTop: 2 },
+  kpiLbl: { fontSize: 11.5, fontWeight: "600" },
   pipRow: { flexDirection: "row", gap: 4, marginTop: 8 },
   pip: { flex: 1, height: 6, borderRadius: 3, overflow: "hidden" },
 
@@ -2510,6 +3884,15 @@ const styles = StyleSheet.create({
   infoHeading: { fontSize: 10.5, fontWeight: "800", letterSpacing: 1.1 },
   infoCopy: { fontSize: 13.5, lineHeight: 20 },
 
+  fieldLabel: { fontSize: 12, fontWeight: "600" },
+  configInput: {
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13.5,
+  },
+
   swatchGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   swatchCard: {
     width: "31.5%",
@@ -2518,31 +3901,46 @@ const styles = StyleSheet.create({
     gap: 7,
     alignItems: "center",
   },
-  swatchPreview: { width: "100%", height: 46, borderRadius: 9, overflow: "hidden" },
+  swatchPreview: {
+    width: "100%",
+    height: 44,
+    borderRadius: 9,
+    overflow: "hidden",
+  },
   swatchBase: {
     flex: 1,
     padding: 6,
     justifyContent: "space-between",
   },
-  swatchIn: { width: "55%", height: 10, borderRadius: 5, alignSelf: "flex-start" },
-  swatchOut: { width: "55%", height: 10, borderRadius: 5, alignSelf: "flex-end" },
+  swatchIn: {
+    width: "55%",
+    height: 9,
+    borderRadius: 5,
+    alignSelf: "flex-start",
+  },
+  swatchOut: {
+    width: "55%",
+    height: 9,
+    borderRadius: 5,
+    alignSelf: "flex-end",
+  },
   swatchLabel: { fontSize: 12, fontWeight: "700", letterSpacing: 0.2 },
 
   primaryBtn: {
-    height: 50,
-    borderRadius: 16,
+    height: 48,
+    borderRadius: 15,
     overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
   },
-  primaryBtnText: { fontSize: 16, fontWeight: "700", letterSpacing: 0.3 },
+  primaryBtnText: { fontSize: 15.5, fontWeight: "700", letterSpacing: 0.3 },
   ghostBtn: {
-    height: 48,
-    borderRadius: 16,
+    height: 46,
+    borderRadius: 15,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  ghostBtnText: { fontSize: 14.5, fontWeight: "700" },
+  ghostBtnText: { fontSize: 14, fontWeight: "700" },
   footnote: { fontSize: 11.5, textAlign: "center", marginTop: 2 },
 });
