@@ -333,9 +333,15 @@ def fetch_brain(worker_url):
     if not worker_url:
         return {}
     try:
-        r = requests.get(worker_url.rstrip("/") + "/state", timeout=15)
-        return r.json() if r.status_code == 200 else {}
-    except Exception:
+        tok = env("APP_SECRET") or env("PRAVAAH_CALLBACK_SECRET")
+        headers = {"X-Pravaah-Secret": tok} if tok else {}
+        r = requests.get(worker_url.rstrip("/") + "/state", headers=headers, timeout=15)
+        if r.status_code != 200:
+            log(f"[Brain] /state HTTP {r.status_code}")
+            return {}
+        return r.json()
+    except Exception as e:
+        log(f"[Brain] /state error: {type(e).__name__}")
         return {}
 
 
