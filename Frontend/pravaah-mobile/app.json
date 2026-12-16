@@ -3,7 +3,7 @@
     "name": "Pravaah",
     "slug": "pravaah",
     "scheme": "pravaah",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#00042E",
@@ -25,12 +25,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png",
         "backgroundColor": "#00042E"
       },
-      "edgeToEdgeEnabled": true,
-      "permissions": [
-        "POST_NOTIFICATIONS",
-        "RECEIVE_BOOT_COMPLETED",
-        "VIBRATE"
-      ]
+      "edgeToEdgeEnabled": true
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -38,7 +33,6 @@
     },
     "plugins": [
       "expo-router",
-      "expo-background-task",
       [
         "expo-splash-screen",
         {
@@ -47,25 +41,7 @@
           "imageWidth": 260
         }
       ],
-      [
-        "expo-notifications",
-        {
-          "color": "#FFC93C",
-          "defaultChannel": "pravaah-alerts"
-        }
-      ],
       "expo-font"
-    ],
-    "extra": {
-      "router": {
-        "asyncRoutes": {
-          "web": true
-        }
-      },
-      "eas": {
-        "projectId": "9859b705-4903-466a-a23b-a790e9a407a9"
-      }
-    },
-    "owner": "dkachangal"
+    ]
   }
 }

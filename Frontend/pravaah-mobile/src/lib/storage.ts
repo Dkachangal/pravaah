@@ -21,7 +21,7 @@ export type NotifPrefs = { chat: boolean; videos: boolean; insights: boolean; ta
 export type Prefs = { theme: "auto" | "light" | "dark"; bgSync: boolean; notif: NotifPrefs };
 export const DEFAULT_PREFS: Prefs = {
   theme: "auto",
-  bgSync: true,
+  bgSync: false,
   notif: { chat: true, videos: true, insights: true, tasks: true, system: true },
 };
 
@@ -58,7 +58,7 @@ export async function loadConfig(): Promise<Config> {
 
 export async function loadPrefs(): Promise<Prefs> {
   const p = await readJson<Partial<Prefs>>(KEYS.prefs, {});
-  return { ...DEFAULT_PREFS, ...p, notif: { ...DEFAULT_PREFS.notif, ...(p.notif || {}) } };
+  return { ...DEFAULT_PREFS, ...p, bgSync: false, notif: { ...DEFAULT_PREFS.notif, ...(p.notif || {}) } };
 }
 
 export async function loadMeta(): Promise<Meta> {
