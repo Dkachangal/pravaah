@@ -345,28 +345,14 @@ def fetch_brain(worker_url):
         return {}
 
 
-# ---------------------------------------------------------------- Gemini (few attempts, stable models only)
-STABLE = re.compile(r"^gemini-(\d+(?:\.\d+)?)-flash(-lite)?$")  # no preview / exp / omni / pro / latest aliases
-
-
-def pick_models(key):
-    """Newest stable flash + newest stable flash-lite that this key can use for generateContent."""
-    try:
-        r = requests.get(GEMINI + "/models", params={"pageSize": 200}, headers={"x-goog-api-key": key}, timeout=20)
-    except Exception:
-        return None
-    if r.status_code != 200:
-        return None
-    best = {}
-    for m in r.json().get("models", []):
-        name = m.get("name", "").replace("models/", "")
-        mm = STABLE.match(name)
-        if mm and "generateContent" in (m.get("supportedGenerationMethods") or []):
-            kind = "lite" if mm.group(2) else "flash"
-            ver = float(mm.group(1))
-            if kind not in best or ver > best[kind][0]:
-                best[kind] = (ver, name)
-    return [best[k][1] for k in ("flash", "lite") if k in best]
+# ---------------------------------------------------------------- Gemini (strict 4-model order, max 2 retries per model, lock winner for run)
+ALLOWED_MODELS = [
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
+]
+_LOCKED_MODEL = None
 
 
 def extract_json(text):
@@ -385,75 +371,75 @@ def valid(d):
     return bool(cp) and all(isinstance(p, dict) and p.get("concept_title") and p.get("visual_spec") for p in cp)
 
 
-def call_gemini(prompt, max_attempts, timeout, use_search):
+def call_gemini(prompt, max_retries_per_model, timeout, use_search):
+    global _LOCKED_MODEL
     raw = env("GEMINI_API_KEYS") + "," + env("GEMINI_API_KEY")
     keys = list(dict.fromkeys(k for k in re.split(r"[,;\s]+", raw) if len(k) > 20))
     if not keys:
         raise RuntimeError("no Gemini key set (GEMINI_API_KEYS / GEMINI_API_KEY)")
     random.shuffle(keys)
 
-    pinned = [m.strip() for m in env("GEMINI_MODELS").split(",") if m.strip()]
-    plan, dead = [], []  # (key_index, model)
-    models = None
-    for i, k in enumerate(keys):
-        ms = pinned or pick_models(k)
-        if ms is None:
-            dead.append(i + 1)  # key rejected / unreachable
-            continue
-        models = models or ms
-        plan.append((k, i + 1, ms))
-    if dead:
-        log(f"[Gemini] skipped bad key(s): {dead}")
-    if not plan or not models:
-        raise RuntimeError("no usable key/model (all keys rejected or no stable flash model available)")
-
-    # attempt order: best model on each key first, then the lite model on each key
-    order = [(k, n, m) for idx in range(max(len(p[2]) for p in plan)) for (k, n, ms) in plan for m in ms[idx:idx + 1]]
+    # Strict ordered model list; if a model already worked earlier in this run, keep it fixed first
+    models = [_LOCKED_MODEL] + [m for m in ALLOWED_MODELS if m != _LOCKED_MODEL] if _LOCKED_MODEL else list(ALLOWED_MODELS)
+    tries_per_model = 1 + max(0, int(max_retries_per_model))  # 1 initial + 2 retries = 3 tries max per model
     last = "no attempt made"
-    dead_models = set()
-    tried = 0
-    for k, n, m in order:
-        if m in dead_models:
-            continue
-        if tried >= max_attempts:
-            break
-        tried += 1
-        body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.8, "maxOutputTokens": 16384}}
-        if use_search:
-            body["tools"] = [{"google_search": {}}]
-        else:
-            body["generationConfig"]["responseMimeType"] = "application/json"
-        try:
-            r = requests.post(f"{GEMINI}/models/{m}:generateContent", headers={"x-goog-api-key": k},
-                              json=body, timeout=timeout)
-        except requests.exceptions.RequestException as e:
-            last = f"{m} key#{n}: {type(e).__name__}"
-            log(f"[Gemini] {last}")
-            continue
-        if r.status_code == 200:
+    total_tries = 0
+    key_cursor = 0
+
+    for m in models:
+        log(f"[Gemini] Trying model: {m} (up to {tries_per_model} tries)")
+        for attempt in range(1, tries_per_model + 1):
+            k = keys[key_cursor % len(keys)]
+            key_num = (key_cursor % len(keys)) + 1
+            key_cursor += 1
+            total_tries += 1
+
+            body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.8, "maxOutputTokens": 16384}}
+            if use_search:
+                body["tools"] = [{"google_search": {}}]
+            else:
+                body["generationConfig"]["responseMimeType"] = "application/json"
+
             try:
-                parts = r.json()["candidates"][0]["content"]["parts"]
-                data = extract_json("".join(p.get("text", "") for p in parts if not p.get("thought")))
-            except Exception:
-                data = None
-            if valid(data):
-                log(f"[Gemini] ok: {m} key#{n}")
-                return data
-            last = f"{m} key#{n}: unusable output"
-        else:
-            last = f"{m} key#{n}: HTTP {r.status_code}"
-            if r.status_code in (404, 503):
-                # Model unavailable or overloaded -> immediately skip this model and fail over to next healthy model!
-                dead_models.add(m)
-                log(f"[Gemini] {last} (skipping overloaded/unavailable model {m})")
-                time.sleep(1.5)
+                r = requests.post(f"{GEMINI}/models/{m}:generateContent", headers={"x-goog-api-key": k},
+                                  json=body, timeout=timeout)
+            except requests.exceptions.RequestException as e:
+                last = f"{m} key#{key_num} try {attempt}/{tries_per_model}: {type(e).__name__}"
+                log(f"[Gemini] {last}")
+                if attempt < tries_per_model:
+                    time.sleep(2)
                 continue
-            if r.status_code == 429:
-                m2 = re.search(r'"retryDelay":\s*"([\d\.]+)s"', r.text)
-                time.sleep(min(float(m2.group(1)), 15) if m2 else 4)
-        log(f"[Gemini] {last}")
-    raise RuntimeError(f"Gemini failed after {tried} attempt(s); last: {last}")
+
+            if r.status_code == 200:
+                try:
+                    parts = r.json()["candidates"][0]["content"]["parts"]
+                    data = extract_json("".join(p.get("text", "") for p in parts if not p.get("thought")))
+                except Exception:
+                    data = None
+                if valid(data):
+                    _LOCKED_MODEL = m
+                    log(f"[Gemini] ok: {m} (locked for run) via key#{key_num} on try {attempt}/{tries_per_model}")
+                    return data
+                last = f"{m} key#{key_num} try {attempt}/{tries_per_model}: unusable output"
+                log(f"[Gemini] {last}")
+                if attempt < tries_per_model:
+                    time.sleep(1.5)
+            else:
+                last = f"{m} key#{key_num} try {attempt}/{tries_per_model}: HTTP {r.status_code}"
+                log(f"[Gemini] {last}")
+                if r.status_code == 404:
+                    log(f"[Gemini] Model {m} returned 404; skipping immediately.")
+                    break
+                if attempt < tries_per_model:
+                    if r.status_code == 429:
+                        m2 = re.search(r'"retryDelay":\s*"([\d\.]+)s"', r.text)
+                        time.sleep(min(float(m2.group(1)), 15) if m2 else 4)
+                    else:
+                        time.sleep(2.5)
+        log(f"[Gemini] Model {m} exhausted; moving to next model...")
+
+    raise RuntimeError(f"Gemini failed across all {len(models)} models ({total_tries} total tries); last: {last}")
 
 
 def _concept_tokens(text):
@@ -586,7 +572,7 @@ Return ONLY one valid JSON object with this schema:
 "trend_reference":"which signal inspired this"}}]}}
 """
     try:
-        analysis = call_gemini(prompt, int(env("GEMINI_MAX_ATTEMPTS", "6") or 6), 180, env("TREND_USE_SEARCH") == "1")
+        analysis = call_gemini(prompt, max_retries_per_model=2, timeout=180, use_search=env("TREND_USE_SEARCH") == "1")
     except Exception as e:
         log(f"[TrendAnalyzer] FAILED: {e}")
         log("[TrendAnalyzer] Signals saved in trend_analysis_output.json (status=signals_only).")
