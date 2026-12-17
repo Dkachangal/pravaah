@@ -54,17 +54,47 @@ def spectrum_color(t: float, s: float = 0.88, v: float = 1.0, hue_start: float =
     return hsv_to_rgb(h, s, v)
 
 
-def lerp_color(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+def hex_to_rgb(color) -> tuple[int, int, int]:
+    """Converts '#rrggbb', '#rgb', or (R, G, B) tuple/list/array -> (R, G, B) int tuple."""
+    if isinstance(color, str):
+        s = color.strip().lstrip("#")
+        if len(s) == 3:
+            s = "".join(ch * 2 for ch in s)
+        if len(s) >= 6:
+            try:
+                return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+            except ValueError:
+                pass
+        return (240, 245, 255)
+    try:
+        r, g, b = float(color[0]), float(color[1]), float(color[2])
+        if max(r, g, b) <= 1.0 and min(r, g, b) >= 0.0 and (r > 0 or g > 0 or b > 0):
+            # Guard against 0..1 float RGB passed by mistake
+            if any(0.0 < v < 1.0 for v in (r, g, b)):
+                r, g, b = r * 255.0, g * 255.0, b * 255.0
+        return (
+            max(0, min(255, int(round(r)))),
+            max(0, min(255, int(round(g)))),
+            max(0, min(255, int(round(b)))),
+        )
+    except Exception:
+        return (240, 245, 255)
+
+
+def lerp_color(c1, c2, t: float) -> tuple[int, int, int]:
+    a = hex_to_rgb(c1)
+    b = hex_to_rgb(c2)
     u = max(0.0, min(1.0, float(t)))
     return (
-        int(round(c1[0] + (c2[0] - c1[0]) * u)),
-        int(round(c1[1] + (c2[1] - c1[1]) * u)),
-        int(round(c1[2] + (c2[2] - c1[2]) * u)),
+        int(round(a[0] + (b[0] - a[0]) * u)),
+        int(round(a[1] + (b[1] - a[1]) * u)),
+        int(round(a[2] + (b[2] - a[2]) * u)),
     )
 
 
-def rgb_to_bgr_f(rgb: tuple[int, int, int], scale: float = 1.0) -> tuple[float, float, float]:
-    return (float(rgb[2]) * scale, float(rgb[1]) * scale, float(rgb[0]) * scale)
+def rgb_to_bgr_f(rgb, scale: float = 1.0) -> tuple[float, float, float]:
+    r, g, b = hex_to_rgb(rgb)
+    return (float(b) * scale, float(g) * scale, float(r) * scale)
 
 
 # ==============================================================================
@@ -80,6 +110,8 @@ def make_studio_backdrop(
 ) -> np.ndarray:
     """Returns a (H, W, 3) float32 BGR studio dark canvas with subtle depth gradient & vignette."""
     y = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None, None]
+    top_rgb = hex_to_rgb(top_rgb)
+    bottom_rgb = hex_to_rgb(bottom_rgb)
     top_bgr = np.array([top_rgb[2], top_rgb[1], top_rgb[0]], dtype=np.float32)[None, None, :]
     bot_bgr = np.array([bottom_rgb[2], bottom_rgb[1], bottom_rgb[0]], dtype=np.float32)[None, None, :]
     bg = top_bgr * (1.0 - y) + bot_bgr * y
@@ -103,6 +135,31 @@ class StudioFrame:
         self.base = backdrop_f32_bgr.copy()
         self.glow = np.zeros_like(self.base)
         self.h, self.w = self.base.shape[:2]
+
+    # Friendly aliases so direct OpenCV access via frame.img / frame.canvas / frame.bloom never crashes
+    @property
+    def img(self) -> np.ndarray:
+        return self.base
+
+    @img.setter
+    def img(self, value: np.ndarray) -> None:
+        self.base = value
+
+    @property
+    def canvas(self) -> np.ndarray:
+        return self.base
+
+    @canvas.setter
+    def canvas(self, value: np.ndarray) -> None:
+        self.base = value
+
+    @property
+    def bloom(self) -> np.ndarray:
+        return self.glow
+
+    @bloom.setter
+    def bloom(self, value: np.ndarray) -> None:
+        self.glow = value
 
     def draw_orb(
         self,
@@ -162,6 +219,8 @@ class StudioFrame:
         n = len(points)
         if n == 0:
             return
+        c_rgb = hex_to_rgb(color_rgb)
+        col_arr = np.array([c_rgb[2], c_rgb[1], c_rgb[0]], dtype=np.float32)[None, None, :]
         for idx, (px, py) in enumerate(points):
             frac = (idx + 1) / float(n + 1)
             a = max_alpha * (frac ** 1.7)
@@ -169,9 +228,8 @@ class StudioFrame:
             ix, iy = int(round(px)), int(round(py))
             if ix + 30 < 0 or ix - 30 >= self.w or iy + 30 < 0 or iy - 30 >= self.h:
                 continue
-            bgr = rgb_to_bgr_f(color_rgb, a)
             # Additive trail onto glow + gentle base lift (super fast & silky!)
-            cv2.circle(self.glow, (ix, iy), max(1, int(round(rr))), rgb_to_bgr_f(color_rgb, a * glow_boost), -1, lineType=cv2.LINE_AA)
+            cv2.circle(self.glow, (ix, iy), max(1, int(round(rr))), rgb_to_bgr_f(c_rgb, a * glow_boost), -1, lineType=cv2.LINE_AA)
             r_int = max(1, int(round(rr)))
             pad = r_int + 1
             x0, y0 = max(0, ix - pad), max(0, iy - pad)
@@ -180,7 +238,6 @@ class StudioFrame:
                 roi = self.base[y0:y1, x0:x1]
                 mask = np.zeros((y1 - y0, x1 - x0), dtype=np.float32)
                 cv2.circle(mask, (ix - x0, iy - y0), r_int, a, -1, lineType=cv2.LINE_AA)
-                col_arr = np.array([color_rgb[2], color_rgb[1], color_rgb[0]], dtype=np.float32)[None, None, :]
                 self.base[y0:y1, x0:x1] = np.clip(roi * (1.0 - mask[:, :, None] * 0.55) + col_arr * mask[:, :, None], 0.0, 255.0)
 
     def draw_peg(
@@ -266,6 +323,117 @@ class StudioFrame:
         if glow_boost > 0.01:
             cv2.rectangle(self.glow, p1, p2, rgb_to_bgr_f(color_rgb, glow_boost), t, lineType=cv2.LINE_AA)
 
+    def draw_polygon(
+        self,
+        points,
+        color_rgb,
+        filled: bool = True,
+        thickness: int = 2,
+        alpha: float = 1.0,
+        glow_boost: float = 0.45,
+    ) -> None:
+        """Draws a crisp anti-aliased filled or outlined polygon with optional alpha & neon bloom."""
+        pts = np.asarray(points, dtype=np.float32)
+        if pts.ndim != 2 or pts.shape[0] < 3 or pts.shape[1] < 2:
+            return
+        ipts = np.round(pts[:, :2]).astype(np.int32).reshape((-1, 1, 2))
+        a = max(0.0, min(1.0, float(alpha)))
+        if a <= 0.01:
+            return
+        bgr = rgb_to_bgr_f(color_rgb, 1.0)
+        if filled:
+            if a >= 0.98:
+                cv2.fillPoly(self.base, [ipts], bgr, lineType=cv2.LINE_AA)
+            else:
+                x, y, w, h = cv2.boundingRect(ipts)
+                x0, y0 = max(0, x - 2), max(0, y - 2)
+                x1, y1 = min(self.w, x + w + 2), min(self.h, y + h + 2)
+                if x1 > x0 and y1 > y0:
+                    roi = self.base[y0:y1, x0:x1]
+                    tmp = roi.copy()
+                    shifted = ipts.copy()
+                    shifted[:, 0, 0] -= x0
+                    shifted[:, 0, 1] -= y0
+                    cv2.fillPoly(tmp, [shifted], bgr, lineType=cv2.LINE_AA)
+                    self.base[y0:y1, x0:x1] = roi * (1.0 - a) + tmp * a
+            if glow_boost > 0.01:
+                cv2.fillPoly(self.glow, [ipts], rgb_to_bgr_f(color_rgb, a * glow_boost), lineType=cv2.LINE_AA)
+        else:
+            th = max(1, int(thickness))
+            cv2.polylines(self.base, [ipts], True, rgb_to_bgr_f(color_rgb, a), th, lineType=cv2.LINE_AA)
+            if glow_boost > 0.01:
+                cv2.polylines(self.glow, [ipts], True, rgb_to_bgr_f(color_rgb, a * glow_boost), th + 2, lineType=cv2.LINE_AA)
+
+    def draw_polyline(
+        self,
+        points,
+        color_rgb,
+        closed: bool = False,
+        thickness: int = 2,
+        alpha: float = 1.0,
+        glow_boost: float = 0.55,
+    ) -> None:
+        """Draws a smooth anti-aliased glowing polyline (ribbons, waves, strings, laser paths)."""
+        pts = np.asarray(points, dtype=np.float32)
+        if pts.ndim != 2 or pts.shape[0] < 2 or pts.shape[1] < 2:
+            return
+        ipts = np.round(pts[:, :2]).astype(np.int32).reshape((-1, 1, 2))
+        a = max(0.0, min(1.0, float(alpha)))
+        if a <= 0.01:
+            return
+        th = max(1, int(thickness))
+        cv2.polylines(self.base, [ipts], bool(closed), rgb_to_bgr_f(color_rgb, a), th, lineType=cv2.LINE_AA)
+        if glow_boost > 0.01:
+            cv2.polylines(self.glow, [ipts], bool(closed), rgb_to_bgr_f(color_rgb, a * glow_boost), th + 2, lineType=cv2.LINE_AA)
+
+    def draw_arc(
+        self,
+        cx: float,
+        cy: float,
+        radius: float,
+        start_deg: float,
+        end_deg: float,
+        color_rgb,
+        thickness: int = 3,
+        glow_boost: float = 0.75,
+    ) -> None:
+        self.draw_ring(cx, cy, radius, color_rgb, thickness=thickness, glow_boost=glow_boost, start_deg=start_deg, end_deg=end_deg)
+
+    def draw_ellipse(
+        self,
+        cx: float,
+        cy: float,
+        rx: float,
+        ry: float,
+        color_rgb,
+        angle_deg: float = 0.0,
+        filled: bool = True,
+        thickness: int = 2,
+        glow_boost: float = 0.55,
+    ) -> None:
+        ic = (int(round(cx)), int(round(cy)))
+        axes = (max(1, int(round(rx))), max(1, int(round(ry))))
+        t = -1 if filled else max(1, int(thickness))
+        cv2.ellipse(self.base, ic, axes, float(angle_deg), 0.0, 360.0, rgb_to_bgr_f(color_rgb), t, lineType=cv2.LINE_AA)
+        if glow_boost > 0.01:
+            cv2.ellipse(self.glow, ic, axes, float(angle_deg), 0.0, 360.0, rgb_to_bgr_f(color_rgb, glow_boost), t if filled else t + 2, lineType=cv2.LINE_AA)
+
+    def draw_circle(
+        self,
+        cx: float,
+        cy: float,
+        radius: float,
+        color_rgb,
+        filled: bool = True,
+        thickness: int = 2,
+        alpha: float = 1.0,
+        glow_boost: float = 0.65,
+    ) -> None:
+        if filled:
+            self.draw_orb(cx, cy, radius, color_rgb, alpha=alpha, glow_boost=glow_boost, hot_core=0.0)
+        else:
+            self.draw_ring(cx, cy, radius, color_rgb, thickness=thickness, glow_boost=glow_boost)
+
     def draw_counter(self, text: str, y: int = 86, font_size: int = 48, color_rgb: tuple[int, int, int] = (245, 248, 255)) -> None:
         """Draws a sleek minimalist live simulation counter (e.g. 'BALLS  42') with zero ugly box."""
         if not text:
@@ -285,7 +453,8 @@ class StudioFrame:
         if mh <= 0:
             return
         m = mask[:mh, :, None]
-        col = np.array([color_rgb[2], color_rgb[1], color_rgb[0]], dtype=np.float32)[None, None, :]
+        c_rgb = hex_to_rgb(color_rgb)
+        col = np.array([c_rgb[2], c_rgb[1], c_rgb[0]], dtype=np.float32)[None, None, :]
         self.base[y0:y1] = self.base[y0:y1] * (1.0 - m) + col * m
         self.glow[y0:y1] += col * m * 0.35
 
@@ -344,13 +513,18 @@ SCALES = {
 
 
 def scale_freq(index: int, scale_name: str = "pentatonic", root_midi: int = 60, octaves: int = 3) -> float:
-    """Returns a pleasing musical frequency in Hz for any integer index."""
-    steps = SCALES.get(scale_name, SCALES["pentatonic"])
+    """Returns a SINGLE pleasing musical frequency in Hz (float) for integer `index`."""
+    steps = SCALES.get(str(scale_name or "pentatonic").lower(), SCALES["pentatonic"])
     total = len(steps) * max(1, int(octaves))
     idx = int(index) % total
     oct_shift, deg = divmod(idx, len(steps))
-    midi = root_midi + oct_shift * 12 + steps[deg]
+    midi = int(root_midi) + oct_shift * 12 + steps[deg]
     return 440.0 * (2.0 ** ((midi - 69) / 12.0))
+
+
+def scale_freqs(count: int = 16, scale_name: str = "pentatonic", root_midi: int = 60, octaves: int = 3) -> list[float]:
+    """Returns a LIST of `count` ascending musical frequencies in Hz."""
+    return [scale_freq(i, scale_name=scale_name, root_midi=root_midi, octaves=octaves) for i in range(max(1, int(count)))]
 
 
 class AudioMixer:
@@ -374,7 +548,14 @@ class AudioMixer:
         velocity: float = 0.75,
         timbre: str = "marimba",
         decay_sec: float = 0.45,
+        **kwargs,
     ) -> None:
+        if "volume" in kwargs and velocity == 0.75:
+            velocity = kwargs["volume"]
+        if "amp" in kwargs and velocity == 0.75:
+            velocity = kwargs["amp"]
+        if "duration" in kwargs and decay_sec == 0.45:
+            decay_sec = kwargs["duration"]
         s0 = int(round(float(t_sec) * self.sr))
         if s0 < 0 or s0 >= self.n_samples - 16:
             return
@@ -437,6 +618,63 @@ class AudioMixer:
         gr = math.sqrt(0.5 * (1.0 + p))
         self.left[s0 : s0 + n] += sig * gl
         self.right[s0 : s0 + n] += sig * gr
+
+    def add_drone(
+        self,
+        t_start: float,
+        duration: float,
+        freq_hz: float,
+        volume: float = 0.18,
+        pan: float = 0.0,
+    ) -> None:
+        """Adds a warm, breathing harmonic pad/sub-bass drone with smooth fade-in/out."""
+        s0 = max(0, int(round(float(t_start) * self.sr)))
+        n = min(int(round(max(0.05, float(duration)) * self.sr)), self.n_samples - s0)
+        if n <= 32:
+            return
+        t = np.arange(n, dtype=np.float32) / float(self.sr)
+        f = max(35.0, min(2000.0, float(freq_hz)))
+        fade = min(int(0.25 * self.sr), n // 4)
+        env = np.ones(n, dtype=np.float32)
+        if fade > 1:
+            ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+            env[:fade] = ramp
+            env[-fade:] = ramp[::-1]
+        lfo = 0.85 + 0.15 * np.sin(2.0 * np.pi * 0.5 * t)
+        sig = (
+            np.sin(2.0 * np.pi * f * t)
+            + 0.32 * np.sin(2.0 * np.pi * (f * 1.5) * t)
+            + 0.18 * np.sin(2.0 * np.pi * (f * 2.0) * t)
+        ) * env * lfo * max(0.01, min(0.6, float(volume))) * 0.25
+        p = max(-0.92, min(0.92, float(pan)))
+        self.left[s0 : s0 + n] += sig.astype(np.float32) * math.sqrt(0.5 * (1.0 - p))
+        self.right[s0 : s0 + n] += sig.astype(np.float32) * math.sqrt(0.5 * (1.0 + p))
+
+    def add_noise_burst(
+        self,
+        t_sec: float,
+        duration: float = 0.14,
+        pan: float = 0.0,
+        velocity: float = 0.35,
+    ) -> None:
+        """Adds a soft filtered air/shimmer/pneumatic transient burst."""
+        s0 = int(round(float(t_sec) * self.sr))
+        if s0 < 0 or s0 >= self.n_samples - 32:
+            return
+        n = min(int(round(max(0.03, min(1.0, float(duration))) * self.sr)), self.n_samples - s0)
+        if n <= 32:
+            return
+        rng = np.random.default_rng(s0 + n)
+        noise = rng.standard_normal(n).astype(np.float32)
+        # Smooth low-pass moving average for airy silkiness (no harsh static)
+        kernel = np.ones(9, dtype=np.float32) / 9.0
+        smooth = np.convolve(noise, kernel, mode="same")
+        t = np.arange(n, dtype=np.float32) / float(n)
+        env = np.sin(np.pi * t) ** 1.6
+        sig = smooth * env * max(0.02, min(0.8, float(velocity))) * 0.22
+        p = max(-0.92, min(0.92, float(pan)))
+        self.left[s0 : s0 + n] += sig.astype(np.float32) * math.sqrt(0.5 * (1.0 - p))
+        self.right[s0 : s0 + n] += sig.astype(np.float32) * math.sqrt(0.5 * (1.0 + p))
 
     def finalize(self, reverb_mix: float = 0.22) -> np.ndarray:
         """Adds gentle lush stereo tap reverb + soft tanh limiter and returns (N, 2) float32."""

@@ -121,7 +121,7 @@ class GeminiEngine:
             raise ValueError("Expected top-level JSON object")
         return obj
 
-    def generate_json(self, prompt, use_search=False, temperature=0.7, timeout=140):
+    def _run_with_fallback(self, prompt, json_mode=True, use_search=False, temperature=0.7, timeout=140):
         if not self.api_keys:
             raise RuntimeError("No GEMINI_API_KEYS configured in environment.")
 
@@ -159,15 +159,16 @@ class GeminiEngine:
                         model,
                         key,
                         prompt,
-                        json_mode=True,
+                        json_mode=json_mode,
                         use_search=use_search,
                         temperature=temperature,
                         timeout=timeout,
                     )
-                    parsed = self._extract_json(self._extract_text(raw))
+                    text = self._extract_text(raw)
+                    result = self._extract_json(text) if json_mode else text
                     self.locked_model = model
                     self.log(f"[Gemini] Success via {model} (locked for run, key#{key_idx}, try {attempt}/{tries_per_model})")
-                    return parsed
+                    return result
                 except GeminiHTTPError as e:
                     last_err = f"{model} (key#{key_idx}, try {attempt}/{tries_per_model}): HTTP {e.status}"
                     self.log(f"[Gemini] {last_err}")
@@ -179,7 +180,7 @@ class GeminiEngine:
                         self.dead_models.add(model)
                         self.log(f"[Gemini] Model {model} unavailable (404); skipping immediately.")
                         break
-                    if e.status == 400:
+                    if e.status == 400 and json_mode:
                         # Plain-mode fallback if responseMimeType + search conflicts on a model
                         try:
                             raw = self._send(
@@ -209,3 +210,9 @@ class GeminiEngine:
             self.log(f"[Gemini] Model {model} failed after {tries_per_model} tries; moving to next model...")
 
         raise RuntimeError(f"Gemini failed across all {len(ordered_models)} models ({total_tries} total tries): {last_err}")
+
+    def generate_json(self, prompt, use_search=False, temperature=0.7, timeout=140):
+        return self._run_with_fallback(prompt, json_mode=True, use_search=use_search, temperature=temperature, timeout=timeout)
+
+    def generate_text(self, prompt, use_search=False, temperature=0.7, timeout=140):
+        return self._run_with_fallback(prompt, json_mode=False, use_search=use_search, temperature=temperature, timeout=timeout)

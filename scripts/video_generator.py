@@ -97,6 +97,89 @@ def _strip_code_fences(src):
     return s.strip()
 
 
+def _extract_director_and_code(raw_text):
+    """Extracts (director_notes, python_code) from fenced markdown text (never breaks on JSON escapes!)."""
+    text = str(raw_text or "").strip()
+    notes = ""
+
+    # Extract optional DIRECTOR_NOTES: ... line before code block
+    m_notes = re.search(r"DIRECTOR_NOTES\s*:\s*(.+?)(?:\n\s*```|\n\n|$)", text, flags=re.IGNORECASE | re.DOTALL)
+    if m_notes:
+        notes = re.sub(r"\s+", " ", m_notes.group(1)).strip()[:400]
+
+    # Prefer largest fenced ```python ... ``` block (or any ``` ... ``` block)
+    blocks = re.findall(r"```(?:python|py)?\s*\n(.*?)```", text, flags=re.IGNORECASE | re.DOTALL)
+    if blocks:
+        code = max(blocks, key=len).strip()
+        return notes, code
+
+    # Fallback: if model returned JSON accidentally
+    if text.startswith("{") and '"python_code"' in text:
+        try:
+            obj = json.loads(text)
+            return str(obj.get("director_notes") or notes).strip(), _strip_code_fences(obj.get("python_code") or "")
+        except Exception:
+            pass
+
+    # Fallback: raw Python without fences
+    if "def init_state" in text and "def render_frame" in text:
+        start = min(
+            [i for i in (text.find("import "), text.find("from "), text.find("def init_state")) if i >= 0] or [0]
+        )
+        return notes, text[start:].strip()
+
+    return notes, ""
+
+
+def _format_error_context(code_str, err_text):
+    """Returns exact line-numbered snippet around the failing line so Gemini self-heals in 1 shot."""
+    lines = code_str.splitlines()
+    if not lines:
+        return ""
+    # Find the last line number mentioned in traceback or SyntaxError
+    matches = re.findall(r"line\s+(\d+)", str(err_text))
+    if not matches:
+        return ""
+    lineno = max(1, min(len(lines), int(matches[-1])))
+    lo = max(1, lineno - 8)
+    hi = min(len(lines), lineno + 8)
+    out = [f"EXACT CODE AROUND LINE {lineno}:"]
+    for idx in range(lo, hi + 1):
+        marker = ">>>" if idx == lineno else "   "
+        out.append(f"{marker} {idx:4d}: {lines[idx - 1]}")
+    return "\n".join(out)
+
+
+RENDER_FX_CHEATSHEET = """EXACT `import render_fx as fx` API REFERENCE (USE ONLY THESE EXACT SIGNATURES — ALL COLOR ARGS ACCEPT `(R,G,B)` TUPLES OR `"#rrggbb"` HEX STRINGS):
+- `fx.make_studio_backdrop(width, height, top_rgb=(7,8,20), bottom_rgb=(3,4,11), vignette=0.35)` -> `(H, W, 3)` float32 BGR backdrop
+- `fx.hex_to_rgb("#ff00aa")` -> `(R, G, B)` int tuple
+- `fx.spectrum_color(t, s=0.88, v=1.0, hue_start=0.52, hue_span=0.85)` / `fx.hsv_to_rgb(h, s, v)` / `fx.lerp_color(c1, c2, t)` -> `(R, G, B)`
+- `frame = fx.StudioFrame(backdrop)` (attributes: `frame.base` float32 BGR canvas, `frame.glow` float32 BGR additive bloom buffer; aliases `frame.img`/`frame.canvas` -> `frame.base`):
+  * `frame.draw_orb(x, y, radius, color_rgb, alpha=1.0, glow_boost=0.95, hot_core=0.55)`
+  * `frame.draw_trail(points_list, radius, color_rgb, max_alpha=0.62, glow_boost=0.45, shrink=0.45)`
+  * `frame.draw_peg(x, y, radius, base_rgb=(145,160,200), flash=0.0, flash_rgb=(255,255,255))`
+  * `frame.draw_ring(cx, cy, radius, color_rgb, thickness=3, glow_boost=0.75, start_deg=0.0, end_deg=360.0)`
+  * `frame.draw_arc(cx, cy, radius, start_deg, end_deg, color_rgb, thickness=3, glow_boost=0.75)`
+  * `frame.draw_circle(cx, cy, radius, color_rgb, filled=True, thickness=2, alpha=1.0, glow_boost=0.65)`
+  * `frame.draw_ellipse(cx, cy, rx, ry, color_rgb, angle_deg=0.0, filled=True, thickness=2, glow_boost=0.55)`
+  * `frame.draw_polygon(points_xy_list, color_rgb, filled=True, thickness=2, alpha=1.0, glow_boost=0.45)`
+  * `frame.draw_polyline(points_xy_list, color_rgb, closed=False, thickness=2, alpha=1.0, glow_boost=0.55)`
+  * `frame.draw_line(p1, p2, color_rgb, thickness=2, glow_boost=0.55)`
+  * `frame.draw_ripple(cx, cy, radius, color_rgb, intensity=0.7)`
+  * `frame.draw_rect(x0, y0, x1, y1, color_rgb, filled=True, thickness=2, glow_boost=0.4)`
+  * `frame.draw_counter(text, y=86, font_size=48, color_rgb=(245,248,255))`
+  * `frame.finalize(bloom_strength=0.85, bloom_radius=21)` -> `(height, width, 3)` uint8 RGB!
+- MUSICAL SCALE HELPERS (NOTE THE DIFFERENCE BETWEEN SINGULAR AND PLURAL!):
+  * `fx.scale_freq(index: int, scale_name="pentatonic", root_midi=60, octaves=3)` -> returns a **SINGLE `float` Hz**!
+  * `fx.scale_freqs(count=16, scale_name="pentatonic", root_midi=60, octaves=3)` -> returns a **`list[float]`** of `count` frequencies!
+  * Valid `scale_name`: `"pentatonic"`, `"minor_pentatonic"`, `"major"`, `"minor"`, `"lydian"`, `"dorian"`, `"hirajoshi"`.
+- `mixer = fx.AudioMixer(duration_sec, sample_rate)`:
+  * `mixer.add_note(t_sec, freq_hz, pan=-0.9..0.9, velocity=0.75, timbre="marimba"|"crystal"|"kalimba"|"glass"|"harp"|"piano"|"bell"|"thock"|"sub", decay_sec=0.45)`
+  * `mixer.add_drone(t_start, duration, freq_hz, volume=0.18, pan=0.0)`
+  * `mixer.add_noise_burst(t_sec, duration=0.14, pan=0.0, velocity=0.35)`
+  * `mixer.finalize(reverb_mix=0.22)` -> `(N, 2)` float32 stereo audio!"""
+
+
 def load_and_verify_scene_module(code_str, module_path, duration_sec):
     audit_generated_code(code_str)
     scripts_dir = os.path.dirname(os.path.abspath(__file__))
@@ -172,7 +255,7 @@ def load_and_verify_scene_module(code_str, module_path, duration_sec):
 
 
 def generate_bespoke_scene_with_self_heal(engine, target_prompt, insight_context, self_rules, duration_sec, module_path):
-    """Asks Gemini to write bespoke 60 FPS studio visual + musical DSP audio code, then tests and auto-repairs up to 4x."""
+    """Asks Gemini to write bespoke 60 FPS studio visual + musical DSP audio code in clean fenced Python, then tests and auto-repairs up to 5x."""
     base_prompt = f"""
 You are a Master Viral Short-Form Procedural Animation Engineer, 2D Physics Designer, and Musical ASMR Sound Architect.
 Write a complete, self-contained, ULTRA-SATISFYING Python module that renders a **720x1280 (9:16 vertical), {FPS} FPS, {duration_sec}-second** luminous 2D physics / harmonic pattern video AND synchronized musical stereo audio for this exact creative blueprint:
@@ -188,77 +271,78 @@ CHANNEL INSIGHTS & WINNING PATTERNS TO HONOR:
 
 AESTHETIC BENCHMARK (WHAT MAKES THESE VIDEOS GO VIRAL):
 - Deep studio obsidian/midnight dark canvas (`fx.make_studio_backdrop(width, height)`), ZERO clutter, ZERO ugly text boxes or watermarks!
-- Silky **60 FPS** physics or exact harmonic wave mathematics with radiant, vibrant spectrum/neon/pastel glowing orbs, arcs, beams, pegs, or bars, bright specular white-tinted cores, smooth fading comet/ghost motion trails (`fx.draw_trail`), reactive impact flashes (`fx.draw_peg`, `fx.draw_ripple`), and lush multi-pass additive neon bloom (`frame.finalize(bloom_strength=0.85, bloom_radius=21)`).
-- Real visual payoff & progression from Frame 0 (instant motion, NEVER empty/blank at u=0!) through a mesmerizing climax/stacking/alignment/cascade.
+- Silky **60 FPS** physics or exact harmonic wave mathematics with radiant, vibrant spectrum/neon/pastel glowing orbs, polygons, arcs, beams, pegs, or bars, bright specular white-tinted cores, smooth fading comet/ghost motion trails (`frame.draw_trail`), reactive impact flashes (`frame.draw_peg`, `frame.draw_ripple`), and lush multi-pass additive neon bloom (`frame.finalize(bloom_strength=0.85, bloom_radius=21)`).
+- Real visual payoff & progression from Frame 0 (instant bright motion, NEVER empty/blank/dark at u=0 — peak pixel brightness MUST be >= 150!) through a mesmerizing climax/stacking/alignment/cascade.
 - Optional minimalist live counter (`frame.draw_counter(f"BALLS  {{count}}")`) ONLY when the physics mechanic genuinely counts balls/bounces/escapes — otherwise pure clean full-bleed visuals with zero text!
-- Crisp, addictive **musical scale audio** (`fx.AudioMixer` + `fx.scale_freq`) where EVERY physical bounce, peg hit, wall impact, ring crossing, or wave turning point fires a warm harmonic note (`marimba`, `crystal`, `kalimba`, `glass`, `harp`, `piano`, `bell`, `thock`, `sub`) panned to the object's X position!
+- Crisp, addictive **musical scale audio** (`fx.AudioMixer` + `fx.scale_freq`/`fx.scale_freqs`) where EVERY physical bounce, peg hit, wall impact, ring crossing, or wave turning point fires a warm harmonic note panned to the object's X position!
 
-BUILT-IN STUDIO TOOLKIT YOU SHOULD IMPORT (`import render_fx as fx`):
-- `fx.make_studio_backdrop(width, height, top_rgb=(7,8,20), bottom_rgb=(3,4,11), vignette=0.35)` -> float32 BGR backdrop
-- `fx.spectrum_color(t, s=0.88, v=1.0, hue_start=0.52, hue_span=0.85)` / `fx.hsv_to_rgb(h, s, v)` / `fx.lerp_color(c1, c2, t)` -> `(R,G,B)`
-- `frame = fx.StudioFrame(backdrop)` with fast anti-aliased OpenCV methods:
-  * `frame.draw_orb(x, y, radius, color_rgb, alpha=1.0, glow_boost=0.95, hot_core=0.55)`
-  * `frame.draw_trail(points_list, radius, color_rgb, max_alpha=0.62, glow_boost=0.45, shrink=0.45)`
-  * `frame.draw_peg(x, y, radius, base_rgb=(145,160,200), flash=0.0, flash_rgb=(255,255,255))`
-  * `frame.draw_ring(cx, cy, radius, color_rgb, thickness=3, glow_boost=0.75, start_deg=0.0, end_deg=360.0)`
-  * `frame.draw_line(p1, p2, color_rgb, thickness=2, glow_boost=0.55)`
-  * `frame.draw_ripple(cx, cy, radius, color_rgb, intensity=0.7)`
-  * `frame.draw_rect(x0, y0, x1, y1, color_rgb, filled=True, thickness=2, glow_boost=0.4)`
-  * `frame.draw_counter(text, y=86, font_size=48, color_rgb=(245,248,255))`
-  * `frame.finalize(bloom_strength=0.85, bloom_radius=21)` -> `(height, width, 3)` uint8 RGB!
-- `fx.scale_freq(index, scale_name="pentatonic"|"minor_pentatonic"|"major"|"lydian"|"dorian"|"hirajoshi", root_midi=60, octaves=3)`
-- `mixer = fx.AudioMixer(duration_sec, sample_rate)`:
-  * `mixer.add_note(t_sec, freq_hz, pan=-0.9..0.9, velocity=0.75, timbre="marimba"|"crystal"|"kalimba"|"glass"|"harp"|"piano"|"bell"|"thock"|"sub", decay_sec=0.45)`
-  * `mixer.finalize(reverb_mix=0.22)` -> `(N, 2)` float32 stereo audio!
+{RENDER_FX_CHEATSHEET}
 
 STRICT TECHNICAL CONTRACT (YOUR CODE WILL BE EXECUTED DIRECTLY):
 1. Allowed imports ONLY: `math`, `random`, `collections`, `numpy as np`, `cv2`, `scipy` (e.g. `scipy.ndimage`, `scipy.signal`), `PIL.Image`, `PIL.ImageDraw`, `PIL.ImageFilter`, `render_fx as fx`.
 2. Define these exact three top-level functions:
    - `def init_state(width: int, height: int, fps: int, duration_sec: int) -> dict:`
-     IMPORTANT FOR STATEFUL PHYSICS (collisions, gravity, plinko, bouncing rings, multiplying balls, stacking bins): pre-simulate ALL `total_frames = fps * duration_sec` frames in `init_state` with sub-stepping (e.g. 4 substeps/frame) and store lightweight per-frame snapshots in `state["frames"]` AND exact `(t_sec, freq_hz, pan, velocity, timbre, decay_sec)` sound events in `state["audio_events"]`! That way `render_frame(u, t_sec, width, height, state)` simply looks up `frame_idx = min(total_frames - 1, int(round(u * total_frames)))` and renders in <15ms/frame!
-     For purely harmonic/periodic waves (pendulum waves, Lissajous, phase lattices), make motion use exact integer multiples of `2 * math.pi * u` so it loops seamlessly, and pre-record every peak/turning-point/crossing sound event in `state["audio_events"]`.
+     IMPORTANT FOR STATEFUL PHYSICS (collisions, gravity, plinko, bouncing rings, multiplying balls, stacking bins): pre-simulate ALL `total_frames = fps * duration_sec` frames in `init_state` with sub-stepping (e.g. 4 substeps/frame) and store lightweight per-frame snapshots in `state["frames"]` AND exact `(t_sec, freq_hz, pan, velocity, timbre, decay_sec)` sound events in `state["audio_events"]`! That way `render_frame(u, t_sec, width, height, state)` simply looks up `frame_idx = min(total_frames - 1, int(round(u * total_frames)))` and renders in <25ms/frame!
+     For purely harmonic/periodic waves (pendulum waves, Lissajous, phase lattices, iris valves), make motion use exact integer multiples of `2 * math.pi * u` so it loops seamlessly, and pre-record every peak/turning-point/crossing sound event in `state["audio_events"]`.
    - `def render_frame(u: float, t_sec: float, width: int, height: int, state: dict) -> np.ndarray:`
-     Must return `(height, width, 3)` `uint8` RGB in **under 25ms/frame** using `fx.StudioFrame`.
+     Must return `(height, width, 3)` `uint8` RGB in **under 30ms/frame** using `fx.StudioFrame`.
    - `def render_audio(duration_sec: float, sample_rate: int, state: dict) -> np.ndarray:`
-     Use `fx.AudioMixer(duration_sec, sample_rate)` to synthesize every event in `state["audio_events"]` (throttle if >1500 events to keep audio crisp & clean, never muddy!) and return `mixer.finalize(reverb_mix=0.22)`.
-3. Python 3.11 + NumPy 2.x safety: NEVER use `np.int`, `np.float`, `np.bool`. Clamp coordinates and radii cleanly.
+     Use `fx.AudioMixer(duration_sec, sample_rate)` to synthesize every event in `state["audio_events"]` (cap/throttle if >1500 events to keep audio crisp & clean, never muddy!) and return `mixer.finalize(reverb_mix=0.22)`.
+3. Python 3.11 + NumPy 2.x safety: NEVER use `np.int`, `np.float`, `np.bool`. Clamp coordinates and radii cleanly. Double-check all parentheses/brackets before outputting!
 
-Return ONLY valid JSON with keys:
-{{
-  "director_notes": "2-sentence summary of the 60fps physics/pattern mechanics, visual glow architecture, and musical scale design you coded",
-  "python_code": "Complete runnable Python module source code as a single string"
-}}
+OUTPUT FORMAT (DO NOT WRAP IN JSON — RETURN PLAIN TEXT WITH ONE FENCED PYTHON BLOCK):
+DIRECTOR_NOTES: <2-sentence summary of the 60fps physics/pattern mechanics, visual glow architecture, and musical scale design you coded>
+
+```python
+# Complete runnable Python module here
+```
 """
 
     last_error = ""
     last_code = ""
+    max_attempts = 5
 
-    for attempt in range(1, 5):
+    for attempt in range(1, max_attempts + 1):
         if attempt == 1:
             prompt_to_send = base_prompt
         else:
+            err_ctx = _format_error_context(last_code, last_error)
             prompt_to_send = f"""
 Your previous Python scene module failed automated preflight verification with this exact error:
 
 ERROR TRACEBACK:
 {last_error}
 
+{err_ctx}
+
+{RENDER_FX_CHEATSHEET}
+
 [BEGIN_PREVIOUS_CODE]
-{last_code[:12000]}
+{last_code[:14000]}
 [END_PREVIOUS_CODE]
 
-Fix the exact bug while keeping the luminous 60 FPS visual craft (bright vibrant glow, peak luma >= 120, fast <25ms/frame via `render_fx.StudioFrame` / `cv2`), genuine kinetic motion across frames, and lush synchronized musical scale stereo audio via `fx.AudioMixer`.
-Return ONLY valid JSON: {{"director_notes": "...", "python_code": "..."}}
+Fix the EXACT bug shown above cleanly while preserving the luminous 60 FPS visual craft (peak pixel brightness >= 150, fast <30ms/frame via `fx.StudioFrame`, genuine motion across frames) and lush synchronized musical stereo audio via `fx.AudioMixer`.
+
+OUTPUT FORMAT (DO NOT WRAP IN JSON — RETURN PLAIN TEXT WITH ONE FENCED PYTHON BLOCK):
+DIRECTOR_NOTES: <1-sentence explanation of the exact bug fixed>
+
+```python
+# Complete fixed runnable Python module here
+```
 """
-        print(f"[VideoGen] Asking Gemini to generate custom scene code (attempt {attempt}/4)...", flush=True)
-        resp = engine.generate_json(prompt_to_send, use_search=False, temperature=0.65 if attempt <= 2 else 0.45, timeout=160)
-        code_str = _strip_code_fences(resp.get("python_code") or "")
-        notes = str(resp.get("director_notes") or "").strip()
+        print(f"[VideoGen] Asking Gemini to generate custom scene code (attempt {attempt}/{max_attempts})...", flush=True)
+        raw_text = engine.generate_text(
+            prompt_to_send,
+            use_search=False,
+            temperature=0.60 if attempt <= 2 else 0.35,
+            timeout=160,
+        )
+        notes, code_str = _extract_director_and_code(raw_text)
         if notes:
             print(f"[VideoGen] Director plan: {notes}", flush=True)
 
         if not code_str:
-            last_error = "Gemini returned empty `python_code`."
+            last_error = "Gemini returned empty Python code block (no ```python ... ``` found)."
             continue
 
         last_code = code_str
@@ -271,7 +355,7 @@ Return ONLY valid JSON: {{"director_notes": "...", "python_code": "..."}}
             last_error = f"{verify_err}\n{tb[-1200:]}"
             print(f"[VideoGen] Preflight check failed on attempt {attempt}: {verify_err}", flush=True)
 
-    raise RuntimeError(f"Custom scene code failed verification after 4 attempts: {last_error[:400]}")
+    raise RuntimeError(f"Custom scene code failed verification after {max_attempts} attempts: {last_error[:400]}")
 
 
 def write_stereo_wav(stereo_float, wav_path):
