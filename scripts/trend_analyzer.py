@@ -347,10 +347,11 @@ def fetch_brain(worker_url):
 
 # ---------------------------------------------------------------- Gemini (strict 4-model order, max 2 retries per model, lock winner for run)
 ALLOWED_MODELS = [
-    "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemini-3-flash-preview",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3.1-flash-lite",
+  "gemini-3-flash-preview"
 ]
 _LOCKED_MODEL = None
 
