@@ -1,0 +1,7 @@
+# Separate repos / Cloudflare Worker & KV local copies
+bouncyVideosforPravaah/
+cloudfare/
+
+# Python cache
+__pycache__/
+*.py[cod]

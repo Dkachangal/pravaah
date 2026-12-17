@@ -54,6 +54,7 @@ jobs:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           PRAVAAH_WORKER_URL: ${{ secrets.PRAVAAH_WORKER_URL }}
           PRAVAAH_CALLBACK_SECRET: ${{ secrets.PRAVAAH_CALLBACK_SECRET }}
+          APP_SECRET: ${{ secrets.APP_SECRET }}
           INPUT_CHANNEL_PAIR: ${{ inputs.channel_pair }}
           INPUT_NICHE: ${{ inputs.niche }}
           INPUT_INSTRUCTIONS: ${{ inputs.instructions }}

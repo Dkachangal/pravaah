@@ -452,8 +452,19 @@ def upload_to_instagram_reels(file_path, ig_user_id, ig_access_token, meta):
     }
 
 
+def classify_error(err_text):
+    low = str(err_text or "").lower()
+    if any(k in low for k in ("401", "403", "invalid_grant", "unauthorized", "expired", "oauthexception", "permissions", "token", "missing ig_user_id", "missing youtube oauth")):
+        return "auth_error"
+    if any(k in low for k in ("429", "quota", "rate limit", "too many requests", "uploadlimitexceeded")):
+        return "quota_or_rate_limit"
+    return "transient"
+
+
 def fetch_brain_state(worker_url):
-    r = requests.get(f"{worker_url.rstrip('/')}/state", timeout=20)
+    tok = env_clean("APP_SECRET") or env_clean("PRAVAAH_CALLBACK_SECRET")
+    headers = {"X-Pravaah-Secret": tok, "Authorization": f"Bearer {tok}"} if tok else {}
+    r = requests.get(f"{worker_url.rstrip('/')}/state", headers=headers, timeout=20)
     r.raise_for_status()
     return r.json()
 
@@ -465,6 +476,7 @@ def notify_brain_callback(worker_url, callback_secret, payload):
     headers = {"Content-Type": "application/json"}
     if callback_secret:
         headers["X-Pravaah-Secret"] = callback_secret
+        headers["Authorization"] = f"Bearer {callback_secret}"
     r = requests.post(f"{worker_url.rstrip('/')}/callback", headers=headers, json=payload, timeout=65)
     print(f"[Callback] Worker /callback status={r.status_code} body={r.text[:320]}", flush=True)
 
@@ -617,7 +629,7 @@ def main():
                     print(f"[Uploader] YouTube published: {results['youtube']['url']}", flush=True)
                 except Exception as yt_err:
                     errors["youtube"] = str(yt_err)
-                    results["youtube"] = {"status": "failed", "error": str(yt_err)}
+                    results["youtube"] = {"status": "failed", "error": str(yt_err), "error_type": classify_error(yt_err)}
                     print(f"[Uploader YT ERROR] {yt_err}", file=sys.stderr, flush=True)
 
         if want_ig:
@@ -635,7 +647,7 @@ def main():
                     print(f"[Uploader] Instagram published: {results['instagram']['url']}", flush=True)
                 except Exception as ig_err:
                     errors["instagram"] = str(ig_err)
-                    results["instagram"] = {"status": "failed", "error": str(ig_err)}
+                    results["instagram"] = {"status": "failed", "error": str(ig_err), "error_type": classify_error(ig_err)}
                     print(f"[Uploader IG ERROR] {ig_err}", file=sys.stderr, flush=True)
 
         any_success = any(

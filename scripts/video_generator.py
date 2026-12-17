@@ -179,25 +179,36 @@ def load_and_verify_scene_module(code_str, module_path, duration_sec):
     if not isinstance(state, dict):
         raise TypeError("`init_state` must return a dict")
 
-    # Preflight 2: test frames at u=0.0 and u=0.45
+    # Preflight 2: test frames at u=0.0, u=0.25, u=0.5, u=0.75, u=0.999 (motion + loop QA)
     t0 = time.perf_counter()
     f0 = mod.render_frame(0.0, 0.0, WIDTH, HEIGHT, state)
-    f_mid = mod.render_frame(0.45, duration_sec * 0.45, WIDTH, HEIGHT, state)
-    dt_two_frames = time.perf_counter() - t0
+    f_q1 = mod.render_frame(0.25, duration_sec * 0.25, WIDTH, HEIGHT, state)
+    f_mid = mod.render_frame(0.5, duration_sec * 0.5, WIDTH, HEIGHT, state)
+    dt_three_frames = time.perf_counter() - t0
+    f_q3 = mod.render_frame(0.75, duration_sec * 0.75, WIDTH, HEIGHT, state)
+    f_end = mod.render_frame(0.999, duration_sec * 0.999, WIDTH, HEIGHT, state)
 
-    for label, arr in (("u=0.0", f0), ("u=0.45", f_mid)):
+    for label, arr in (("u=0.0", f0), ("u=0.25", f_q1), ("u=0.5", f_mid), ("u=0.75", f_q3), ("u=0.999", f_end)):
         if not isinstance(arr, np.ndarray):
             raise TypeError(f"`render_frame` at {label} must return a numpy.ndarray, got {type(arr)}")
         if arr.shape != (HEIGHT, WIDTH, 3):
             raise ValueError(f"`render_frame` at {label} returned shape {arr.shape}, expected ({HEIGHT}, {WIDTH}, 3)")
         if arr.dtype != np.uint8:
             raise TypeError(f"`render_frame` at {label} returned dtype {arr.dtype}, expected uint8")
-        if float(np.std(arr)) < 3.0:
-            raise ValueError(f"`render_frame` at {label} is nearly blank/solid (std={np.std(arr):.2f})")
+        if float(np.std(arr)) < 5.0:
+            raise ValueError(f"`render_frame` at {label} is too flat/blank (std={np.std(arr):.2f}; need rich contrast)")
 
-    if dt_two_frames > 1.2:
+    motion_delta = max(
+        float(np.mean(np.abs(f_q1.astype(np.float32) - f0.astype(np.float32)))),
+        float(np.mean(np.abs(f_mid.astype(np.float32) - f0.astype(np.float32)))),
+        float(np.mean(np.abs(f_q3.astype(np.float32) - f_mid.astype(np.float32)))),
+    )
+    if motion_delta < 1.5:
+        raise ValueError(f"Rendered scene is nearly static across frames (max delta={motion_delta:.2f} < 1.5)")
+
+    if dt_three_frames > 1.8:
         raise TimeoutError(
-            f"Two test frames took {dt_two_frames:.2f}s (>1.2s budget); vectorize NumPy/PIL operations instead of Python pixel loops."
+            f"Three test frames took {dt_three_frames:.2f}s (>1.8s budget); vectorize NumPy/PIL operations instead of Python pixel loops."
         )
 
     # Preflight 3: test audio synthesis
@@ -210,8 +221,9 @@ def load_and_verify_scene_module(code_str, module_path, duration_sec):
     if np.isnan(audio).any() or np.isinf(audio).any():
         raise ValueError("`render_audio` contains NaN or Inf values")
     peak = float(np.max(np.abs(audio)))
-    if peak < 1e-4:
-        raise ValueError("`render_audio` produced silent audio (peak < 1e-4)")
+    rms = float(np.sqrt(np.mean(np.square(audio.astype(np.float64)))))
+    if peak < 1e-4 or rms < 1e-5:
+        raise ValueError(f"`render_audio` produced silent/near-silent audio (peak={peak:.6f}, rms={rms:.6f})")
 
     return mod, state
 
@@ -255,7 +267,7 @@ Return ONLY valid JSON with keys:
     last_error = ""
     last_code = ""
 
-    for attempt in range(1, 4):
+    for attempt in range(1, 5):
         if attempt == 1:
             prompt_to_send = base_prompt
         else:
@@ -269,11 +281,11 @@ ERROR TRACEBACK:
 {last_code[:12000]}
 [END_PREVIOUS_CODE]
 
-Fix the exact bug while keeping the visual richness, vectorized speed (<35ms/frame), seamless 2*pi*u loop closure, and synchronized stereo audio.
+Fix the exact bug while keeping the visual richness, vectorized speed (<35ms/frame), real kinetic motion across frames, seamless 2*pi*u loop closure, and rich non-silent synchronized stereo audio.
 Return ONLY valid JSON: {{"director_notes": "...", "python_code": "..."}}
 """
-        print(f"[VideoGen] Asking Gemini to generate custom scene code (attempt {attempt}/3)...", flush=True)
-        resp = engine.generate_json(prompt_to_send, use_search=False, temperature=0.65, timeout=160)
+        print(f"[VideoGen] Asking Gemini to generate custom scene code (attempt {attempt}/4)...", flush=True)
+        resp = engine.generate_json(prompt_to_send, use_search=False, temperature=0.65 if attempt <= 2 else 0.45, timeout=160)
         code_str = _strip_code_fences(resp.get("python_code") or "")
         notes = str(resp.get("director_notes") or "").strip()
         if notes:
@@ -293,7 +305,7 @@ Return ONLY valid JSON: {{"director_notes": "...", "python_code": "..."}}
             last_error = f"{verify_err}\n{tb[-1200:]}"
             print(f"[VideoGen] Preflight check failed on attempt {attempt}: {verify_err}", flush=True)
 
-    raise RuntimeError(f"Custom scene code failed verification after 3 attempts: {last_error[:400]}")
+    raise RuntimeError(f"Custom scene code failed verification after 4 attempts: {last_error[:400]}")
 
 
 # ==============================================================================
@@ -378,7 +390,9 @@ def write_stereo_wav(stereo_float, wav_path):
 
 
 def fetch_brain_state(worker_url):
-    r = requests.get(f"{worker_url.rstrip('/')}/state", timeout=20)
+    tok = env_clean("APP_SECRET") or env_clean("PRAVAAH_CALLBACK_SECRET")
+    headers = {"X-Pravaah-Secret": tok, "Authorization": f"Bearer {tok}"} if tok else {}
+    r = requests.get(f"{worker_url.rstrip('/')}/state", headers=headers, timeout=20)
     r.raise_for_status()
     return r.json()
 
@@ -390,6 +404,7 @@ def notify_brain_callback(worker_url, callback_secret, payload):
     headers = {"Content-Type": "application/json"}
     if callback_secret:
         headers["X-Pravaah-Secret"] = callback_secret
+        headers["Authorization"] = f"Bearer {callback_secret}"
     r = requests.post(f"{worker_url.rstrip('/')}/callback", headers=headers, json=payload, timeout=65)
     print(f"[Callback] Worker /callback status={r.status_code} body={r.text[:320]}", flush=True)
 
@@ -449,22 +464,15 @@ def main():
         module_path = f"/tmp/gen_scene_{prompt_id}.py"
 
         engine = GeminiEngine()
-        scene_mod = None
-        scene_state = None
-        director_notes = "built-in vectorized fallback"
-        gen_mode = "fallback"
-
-        try:
-            scene_mod, scene_state, director_notes, attempt_used = generate_bespoke_scene_with_self_heal(
-                engine=engine,
-                target_prompt=target_prompt,
-                insight_context=insight_ctx,
-                duration_sec=duration_sec,
-                module_path=module_path,
-            )
-            gen_mode = f"gemini_runtime_code_attempt_{attempt_used}"
-        except Exception as ai_err:
-            print(f"[VideoGen WARNING] Falling back to built-in engine ({ai_err})", file=sys.stderr, flush=True)
+        # NEVER silently upload a generic fallback loop (guarantees 100% unique bespoke videos only)
+        scene_mod, scene_state, director_notes, attempt_used = generate_bespoke_scene_with_self_heal(
+            engine=engine,
+            target_prompt=target_prompt,
+            insight_context=insight_ctx,
+            duration_sec=duration_sec,
+            module_path=module_path,
+        )
+        gen_mode = f"gemini_runtime_code_attempt_{attempt_used}"
 
         ffmpeg_video_cmd = [
             "ffmpeg",

@@ -443,6 +443,53 @@ def call_gemini(prompt, max_attempts, timeout, use_search):
     raise RuntimeError(f"Gemini failed after {min(max_attempts, len(order))} attempt(s); last: {last}")
 
 
+def _concept_tokens(text):
+    words = re.sub(r"[^a-z0-9\s]", " ", str(text or "").lower()).split()
+    drop = {"the", "and", "for", "with", "loop", "asmr", "satisfying", "physics", "harmonic", "wave", "shorts", "reels", "video"}
+    return set(w for w in words if len(w) > 2 and w not in drop)
+
+
+def _filter_novel_prompts(prompts, existing_titles):
+    """Drops or flags prompts that have >= 50% token overlap with any prior or sibling concept."""
+    seen_sets = [_concept_tokens(t) for t in existing_titles if t]
+    out = []
+    for p in prompts or []:
+        if not isinstance(p, dict) or not p.get("concept_title"):
+            continue
+        title = str(p.get("concept_title", ""))
+        scene = str((p.get("visual_spec") or {}).get("scene_concept", ""))[:140]
+        cur = _concept_tokens(f"{title} {scene}")
+        dup = False
+        for prev in seen_sets:
+            if not prev or not cur:
+                continue
+            inter = len(cur & prev)
+            union = len(cur | prev)
+            if union and (inter / union) >= 0.45:
+                dup = True
+                break
+        if dup:
+            log(f"[TrendAnalyzer] Filtered out near-duplicate concept: '{title}'")
+            continue
+        seen_sets.append(cur)
+        out.append(p)
+    return out
+
+
+def _post_callback(worker, secret, payload):
+    if not worker:
+        return
+    headers = {"Content-Type": "application/json"}
+    if secret:
+        headers["X-Pravaah-Secret"] = secret
+        headers["Authorization"] = f"Bearer {secret}"
+    try:
+        r = requests.post(worker.rstrip("/") + "/callback", headers=headers, json=payload, timeout=65)
+        log(f"[Callback] status={r.status_code}")
+    except Exception as e:
+        log(f"[Callback] failed: {type(e).__name__}: {e}")
+
+
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser()
@@ -478,65 +525,77 @@ def main():
         json.dump({"status": "signals_only", "channel_pair": a.channel_pair, "niche": a.niche,
                    "signal_counts": counts, "signals": signals, "content_prompts": []}, fh, indent=2, ensure_ascii=False)
 
-    prev = (brain.get("prompt_queues") or {}).get(a.channel_pair, [])
-    recent = [p.get("concept_title", "") for p in prev[-25:] if isinstance(p, dict)]
+    prev_q = (brain.get("prompt_queues") or {}).get(a.channel_pair, [])
+    prev_sr = (brain.get("store_room") or {}).get(a.channel_pair, [])
+    recent_titles = list(dict.fromkeys(
+        [p.get("concept_title", "") for p in prev_q[-40:] if isinstance(p, dict) and p.get("concept_title")]
+        + [v.get("concept_title", "") for v in prev_sr[-40:] if isinstance(v, dict) and v.get("concept_title")]
+    ))
     learn = (((brain.get("latest_insights") or {}).get(a.channel_pair) or {}).get("strategic_analysis")) or {}
+    strategy_pair = ((brain.get("strategy_state") or {}).get(a.channel_pair)) or {}
 
-    prompt = f"""You are a viral short-form content strategist and technical blueprint writer.
+    prompt = f"""You are a viral short-form content strategist and technical blueprint writer for Pravaah.
 DATE (UTC): {datetime.now(timezone.utc):%Y-%m-%d}
 CHANNEL PAIR: {a.channel_pair}
 NICHE: {a.niche}
 INSTRUCTIONS: {a.instructions}
 
 OUR CHANNEL'S INSIGHT FINDINGS (apply strictly): {json.dumps(learn, ensure_ascii=False)[:2500]}
+ACTIVE STRATEGY (winners, kill list, active experiments): {json.dumps(strategy_pair, ensure_ascii=False)[:1800]}
 VIRAL YOUTUBE SHORTS (by views/hour): {json.dumps(yt[:12], ensure_ascii=False)[:3200]}
 INSTAGRAM REELS SIGNALS: {json.dumps(ig[:10], ensure_ascii=False)[:2000] if ig else "unavailable this run - rely on your knowledge of current Reels trends in this niche"}
 SEARCH AUTOCOMPLETE (what people search now): {json.dumps(auto, ensure_ascii=False)[:900]}
 WEB/NEWS/REDDIT: {json.dumps(web[:15], ensure_ascii=False)[:1800]}
 BRAIN CONTEXT: {str(brain.get("consciousness", ""))[:1000]}
-RECENT CONCEPTS (never repeat): {json.dumps(recent, ensure_ascii=False)}
+ALL PAST CONCEPTS (ZERO SIMILARITY ALLOWED — NEVER REPEAT ANY MECHANISM, MATERIAL, OR VISUAL MOTIF):
+{json.dumps(recent_titles, ensure_ascii=False)}
 
-TASK: Identify the winning hooks, visual mechanics and sound triggers from the signals above, then write exactly {count}
-bespoke 720x1280 vertical procedural loop blueprints (15-18 s). Another AI will write Python/NumPy/Pillow render + stereo
-audio code straight from each blueprint, so visual_spec and audio_spec must be specific and mathematical (object counts,
-trajectories, easing, palette, climax at u=0.5, exact return to u=0 at u=1, event timestamps mapped to pitch/pan).
+STRICT UNIQUENESS & VIRAL CRAFT RULES:
+1. Every single blueprint MUST use a COMPLETELY DIFFERENT physical mechanism, material/aesthetic, color palette, camera geometry, and sound family from ALL past concepts AND from the other blueprints in this batch.
+2. Ban generic repetition: do NOT recycle "gyroscope", "porcelain rocker", "hexagonal cascade", "concentric rings", or any concept already listed above. Invent wild, hyper-visual, mathematically crisp kinetic illusions (e.g., domino spiral waterfalls, magnetic ferrofluid spikes, origami tessellation folding, pendulum sand-drawing harmonograph, billiard chaos-to-order convergence, clockwork escapement marble elevator, acoustic Chladni cymatics plate, domino chain kaleidoscope, laser mirror labyrinth, kinetic gear-tooth guillotine, etc.).
+3. Scroll-stop 0.0-1.5s hook: frame 0 must already show dramatic motion & high contrast. Include an intriguing 2-5 word on_screen_hook and a debate/share-trigger caption.
+4. Another AI will write vectorized Python/NumPy/Pillow render + stereo DSP audio code straight from each blueprint (must render in <35ms/frame on CPU), so make visual_spec and audio_spec mathematically exact, clean, and achievable with geometric primitives & NumPy fields, with climax at u=0.5 and exact seamless closure at u=1.0.
 
 Return ONLY one valid JSON object with this schema:
 {{"channel_pair":"{a.channel_pair}","niche":"{a.niche}",
-"trend_summary":"3-4 sentences on what is trending now",
+"trend_summary":"3-4 sentences on what is trending now and what we are testing",
 "winning_patterns":{{"hooks":[""],"visual_mechanics":[""],"audio_triggers":[""],"optimal_duration_sec":16}},
-"content_prompts":[{{"prompt_id":"kebab-case-id","concept_title":"","production_mode":"procedural_loop","duration_sec":16,
-"resolution":"720x1280","on_screen_hook":"2-5 WORDS","bottom_tag":"",
+"content_prompts":[{{"prompt_id":"unique-kebab-case-id","concept_title":"","production_mode":"procedural_loop","duration_sec":16,
+"resolution":"720x1280","on_screen_hook":"2-5 WORDS","bottom_tag":"@loop.smooth",
 "visual_spec":{{"scene_concept":"","physics_and_math_model":"","lighting_and_shaders":"","camera_choreography":"",
 "background_style":"","color_palette":["#hex","#hex","#hex","#hex","#hex"],"loop_closure":""}},
 "audio_spec":{{"style":"","scale_or_bpm":"","sync_rule":""}},
-"caption":"caption with a comment trigger (no #Shorts)","hashtags":["#a","#b","#c","#d","#e","#f"],
+"caption":"engaging caption with a comment or DM-share trigger (no #Shorts)","hashtags":["#a","#b","#c","#d","#e","#f"],
 "trend_reference":"which signal inspired this"}}]}}
 """
     try:
-        analysis = call_gemini(prompt, int(env("GEMINI_MAX_ATTEMPTS", "3") or 3), 180, env("TREND_USE_SEARCH") == "1")
+        analysis = call_gemini(prompt, int(env("GEMINI_MAX_ATTEMPTS", "4") or 4), 180, env("TREND_USE_SEARCH") == "1")
     except Exception as e:
         log(f"[TrendAnalyzer] FAILED: {e}")
         log("[TrendAnalyzer] Signals saved in trend_analysis_output.json (status=signals_only).")
+        _post_callback(worker, secret, {
+            "hand": "trend_analyzer_failed",
+            "channel_pair": a.channel_pair,
+            "niche": a.niche,
+            "data": {"error": str(e)[:300], "signal_counts": counts},
+        })
         sys.exit(1)
 
+    filtered = _filter_novel_prompts(analysis.get("content_prompts") or [], recent_titles)
+    if filtered:
+        analysis["content_prompts"] = filtered
     analysis.update({"status": "ok", "generated_at_utc": datetime.now(timezone.utc).isoformat(),
                      "signal_counts": counts, "signals": signals})
     with open(OUT, "w", encoding="utf-8") as fh:
         json.dump(analysis, fh, indent=2, ensure_ascii=False)
-    log(f"[TrendAnalyzer] {len(analysis['content_prompts'])} blueprints generated.")
+    log(f"[TrendAnalyzer] {len(analysis['content_prompts'])} novel blueprints generated.")
 
-    if worker:
-        headers = {"Content-Type": "application/json"}
-        if secret:
-            headers["X-Pravaah-Secret"] = secret
-        payload = {"hand": "trend_analyzer", "channel_pair": a.channel_pair, "niche": a.niche,
-                   "data": {k: v for k, v in analysis.items() if k != "signals"}}
-        try:
-            r = requests.post(worker.rstrip("/") + "/callback", headers=headers, json=payload, timeout=65)
-            log(f"[Callback] status={r.status_code}")
-        except Exception as e:
-            log(f"[Callback] failed: {type(e).__name__}")
+    _post_callback(worker, secret, {
+        "hand": "trend_analyzer",
+        "channel_pair": a.channel_pair,
+        "niche": a.niche,
+        "data": {k: v for k, v in analysis.items() if k != "signals"},
+    })
 
 
 if __name__ == "__main__":

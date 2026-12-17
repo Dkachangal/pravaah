@@ -19,8 +19,10 @@ GEMINI_BASE_URL = SCHEME + "generativelanguage.googleapis.com/v1beta"
 DEFAULT_MODELS = [
     "gemini-3.6-flash",
     "gemini-3.8-flash",
-    "gemini-4-hydrogen",
     "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-4-hydrogen",
 ]
 
 
@@ -95,6 +97,15 @@ class GeminiEngine:
                 if not token:
                     break
             filtered = [m for m in self.models if m in available]
+            if not filtered:
+                # Auto-discover newest stable flash / flash-lite models from API
+                stable = []
+                for name in available:
+                    mm = re.match(r"^gemini-(\d+(?:\.\d+)?)-flash(-lite)?$", name)
+                    if mm:
+                        stable.append((float(mm.group(1)), 1 if mm.group(2) else 0, name))
+                stable.sort(key=lambda x: (-x[0], x[1]))
+                filtered = [x[2] for x in stable[:4]]
             if filtered:
                 self.models = filtered
             self.log(f"[Gemini] Active models: {', '.join(self.models)}")

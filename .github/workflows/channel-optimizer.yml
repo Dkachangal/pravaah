@@ -1,0 +1,90 @@
+name: Pravaah Viral Packaging Optimizer & Drive Maintainer
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Mode: optimize_stalled or trash_drive_file"
+        required: false
+        default: "optimize_stalled"
+        type: string
+      channel_pair:
+        description: "Target channel pair (pair1 or pair2)"
+        required: false
+        default: "pair1"
+        type: string
+      drive_file_id:
+        description: "Google Drive file ID (required only when mode=trash_drive_file)"
+        required: false
+        default: ""
+        type: string
+      max_edits:
+        description: "Max stalled Shorts to re-title in one run (1-2)"
+        required: false
+        default: "2"
+        type: string
+      max_views:
+        description: "Views ceiling to consider a >24h Short stalled"
+        required: false
+        default: "200"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pravaah-channel-optimizer
+  cancel-in-progress: false
+
+jobs:
+  optimize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install --quiet requests cryptography
+
+      - name: Run Viral Packaging Optimizer / Drive Maintenance
+        env:
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PRAVAAH_WORKER_URL: ${{ secrets.PRAVAAH_WORKER_URL }}
+          PRAVAAH_CALLBACK_SECRET: ${{ secrets.PRAVAAH_CALLBACK_SECRET }}
+          APP_SECRET: ${{ secrets.APP_SECRET }}
+          GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
+          GDRIVE_CLIENT_SECRETS_JSON: ${{ secrets.GDRIVE_CLIENT_SECRETS_JSON }}
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
+          PRAVAAH_CHANNELS_JSON: ${{ secrets.PRAVAAH_CHANNELS_JSON }}
+          PAIR1_YT_TOKEN_JSON: ${{ secrets.PAIR1_YT_TOKEN_JSON }}
+          PAIR2_YT_TOKEN_JSON: ${{ secrets.PAIR2_YT_TOKEN_JSON }}
+          PAIR2_YT_CLIENT_ID: ${{ secrets.PAIR2_YT_CLIENT_ID }}
+          PAIR2_YT_CLIENT_SECRET: ${{ secrets.PAIR2_YT_CLIENT_SECRET }}
+          PAIR2_YT_REFRESH_TOKEN: ${{ secrets.PAIR2_YT_REFRESH_TOKEN }}
+          BOUNCY_YT_TOKEN_JSON: ${{ secrets.BOUNCY_YT_TOKEN_JSON }}
+          YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
+          YT_CLIENT_SECRETS_JSON: ${{ secrets.YT_CLIENT_SECRETS_JSON }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_CHANNEL_PAIR: ${{ inputs.channel_pair }}
+          INPUT_DRIVE_FILE_ID: ${{ inputs.drive_file_id }}
+          INPUT_MAX_EDITS: ${{ inputs.max_edits }}
+          INPUT_MAX_VIEWS: ${{ inputs.max_views }}
+        run: python -m scripts.channel_optimizer
+
+      - name: Upload optimizer report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: optimizer-output-${{ github.run_id }}
+          path: optimizer_output.json
+          retention-days: 7
+          if-no-files-found: ignore

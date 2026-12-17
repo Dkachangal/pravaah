@@ -954,8 +954,192 @@ def enrich_with_pravaah_metadata(state, channel_pair, yt_report, ig_report):
                     break
 
 
-def _build_llm_digest(yt_data, ig_data):
-    """Builds a compact, un-truncated digest of ALL videos/reels so Gemini never sees chopped JSON."""
+IST_OFFSET = timedelta(hours=5, minutes=30)
+
+
+def _parse_iso_to_ist(ts_str):
+    s = str(ts_str or "").strip()
+    if not s:
+        return None
+    try:
+        # Handle +0000 (Instagram format) and Z (YouTube format)
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        elif re.search(r"[+-]\d{4}$", s):
+            s = s[:-5] + s[-5:-2] + ":" + s[-2:]
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone(IST_OFFSET))
+    except Exception:
+        return None
+
+
+def _compute_ist_timing_matrix(items, ts_key="published_at", views_key="views", likes_key="likes", ret_getter=None):
+    """Groups videos/reels by 3-hour IST posting window to prove which upload times drive views."""
+    buckets = {}
+    for item in items or []:
+        dt_ist = _parse_iso_to_ist(item.get(ts_key))
+        if not dt_ist:
+            continue
+        slot_start = (dt_ist.hour // 3) * 3
+        slot_end = slot_start + 3
+        label = f"{slot_start:02d}:00-{slot_end:02d}:00 IST"
+        b = buckets.setdefault(label, {"count": 0, "views": [], "likes": [], "ret": [], "hours": []})
+        vw = safe_int(item.get(views_key))
+        lk = safe_int(item.get(likes_key))
+        b["count"] += 1
+        b["views"].append(vw)
+        b["likes"].append(lk)
+        b["hours"].append(f"{dt_ist.hour:02d}:{dt_ist.minute:02d}")
+        if ret_getter:
+            rv = ret_getter(item)
+            if rv is not None and rv > 0:
+                b["ret"].append(float(rv))
+
+    out = []
+    for slot, b in buckets.items():
+        tot_v = sum(b["views"])
+        tot_l = sum(b["likes"])
+        out.append({
+            "ist_window": slot,
+            "count": b["count"],
+            "avg_views": round(tot_v / max(1, b["count"]), 1),
+            "median_views": round(median(b["views"]), 1) if b["views"] else 0,
+            "max_views": max(b["views"]) if b["views"] else 0,
+            "avg_likes": round(tot_l / max(1, b["count"]), 1),
+            "like_rate_pct": round((tot_l / max(1, tot_v)) * 100.0, 2) if tot_v else 0.0,
+            "avg_retention_or_watch": round(sum(b["ret"]) / len(b["ret"]), 2) if b["ret"] else None,
+        })
+    out.sort(key=lambda x: (x["median_views"], x["avg_views"]), reverse=True)
+    return out
+
+
+def _compute_duration_matrix(videos):
+    buckets = {}
+    for v in videos or []:
+        d = safe_int(v.get("duration_sec"))
+        if d <= 0:
+            continue
+        if d <= 15:
+            lbl = "<=15s"
+        elif d <= 18:
+            lbl = "16-18s"
+        elif d <= 22:
+            lbl = "19-22s"
+        elif d <= 30:
+            lbl = "23-30s"
+        else:
+            lbl = ">30s"
+        b = buckets.setdefault(lbl, {"count": 0, "views": [], "ret": []})
+        b["count"] += 1
+        b["views"].append(safe_int(v.get("views")))
+        rv = (v.get("analytics_window") or {}).get("avg_view_percentage")
+        if rv is not None and float(rv) > 0:
+            b["ret"].append(float(rv))
+    return {
+        k: {
+            "count": b["count"],
+            "avg_views": round(sum(b["views"]) / max(1, b["count"]), 1),
+            "median_views": round(median(b["views"]), 1) if b["views"] else 0,
+            "avg_retention_pct": round(sum(b["ret"]) / len(b["ret"]), 2) if b["ret"] else None,
+        }
+        for k, b in buckets.items()
+    }
+
+
+def _extract_cli_flag(cmd, flag):
+    m = re.search(rf"(?:^|\s)--{re.escape(flag)}(?:=|\s+)(\"[^\"]+\"|'[^']+'|\S+)", str(cmd or ""))
+    return m.group(1).strip("\"'").lower() if m else ""
+
+
+def _compute_bouncy_feature_matrix(yt_videos):
+    """Correlates Pair 2 Bouncy CLI parameters (theme, shape, sounds, ball-style, physics) against YouTube views."""
+    dims = ("theme", "shape", "sounds", "ball-style", "physics", "bg-style")
+    stats = {d: {} for d in dims}
+    for v in yt_videos or []:
+        cmd = (v.get("pravaah_meta") or {}).get("cli_command") or ""
+        if not cmd:
+            continue
+        vw = safe_int(v.get("views"))
+        lk = safe_int(v.get("likes"))
+        for d in dims:
+            val = _extract_cli_flag(cmd, d)
+            if not val and d == "shape" and "--polygon" in cmd:
+                val = "custom_polygon"
+            if not val:
+                continue
+            b = stats[d].setdefault(val, {"count": 0, "views": [], "likes": []})
+            b["count"] += 1
+            b["views"].append(vw)
+            b["likes"].append(lk)
+
+    out = {}
+    for d, mapping in stats.items():
+        if not mapping:
+            continue
+        rows = []
+        for val, b in mapping.items():
+            tv = sum(b["views"])
+            tl = sum(b["likes"])
+            rows.append({
+                "value": val,
+                "count": b["count"],
+                "avg_views": round(tv / max(1, b["count"]), 1),
+                "median_views": round(median(b["views"]), 1),
+                "like_rate_pct": round((tl / max(1, tv)) * 100.0, 2) if tv else 0.0,
+            })
+        rows.sort(key=lambda x: (x["median_views"], x["avg_views"]), reverse=True)
+        out[d] = rows
+    return out
+
+
+def _compute_platform_health(yt_data, ig_data):
+    issues = []
+    yt_ok = yt_data.get("status") == "ok"
+    ig_ok = ig_data.get("status") == "ok"
+    if not yt_ok:
+        issues.append(f"YouTube insights {yt_data.get('status')}: {yt_data.get('error')}")
+    elif not yt_data.get("retention_data_available"):
+        issues.append("YouTube Analytics retention unavailable (likely 403 - missing yt-analytics.readonly scope)")
+    if not ig_ok:
+        issues.append(f"Instagram insights {ig_data.get('status')}: {ig_data.get('error')}")
+    else:
+        ig_sum = ig_data.get("computed_summary") or {}
+        if ig_sum.get("total_media_analyzed", 0) > 0 and ig_sum.get("total_views_sum", 0) == 0 and ig_sum.get("total_reach_sum", 0) == 0:
+            issues.append("Instagram views & reach are 0 across all posts (token likely missing instagram_manage_insights permission or insights endpoint restricted)")
+    return {
+        "youtube_ok": yt_ok,
+        "youtube_retention_ok": bool(yt_data.get("retention_data_available")),
+        "instagram_ok": ig_ok,
+        "instagram_insights_ok": ig_ok and not any("views & reach are 0" in x for x in issues),
+        "issues": issues,
+    }
+
+
+def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
+    """Builds a compact, un-truncated digest of ALL videos/reels + IST timing & feature matrices."""
+    yt_videos = yt_data.get("videos") or []
+    ig_media = ig_data.get("media") or []
+
+    yt_timing = _compute_ist_timing_matrix(
+        yt_videos,
+        ts_key="published_at",
+        views_key="views",
+        likes_key="likes",
+        ret_getter=lambda v: (v.get("analytics_window") or {}).get("avg_view_percentage"),
+    )
+    ig_timing = _compute_ist_timing_matrix(
+        ig_media,
+        ts_key="timestamp",
+        views_key="views",
+        likes_key="likes",
+        ret_getter=lambda m: m.get("avg_watch_time_sec"),
+    )
+    duration_matrix = _compute_duration_matrix(yt_videos)
+    bouncy_features = _compute_bouncy_feature_matrix(yt_videos) if channel_pair == "pair2" else {}
+    platform_health = _compute_platform_health(yt_data, ig_data)
+
     yt_compact = {
         "status": yt_data.get("status"),
         "error": yt_data.get("error"),
@@ -964,13 +1148,17 @@ def _build_llm_digest(yt_data, ig_data):
         "analytics_window_summary": yt_data.get("analytics_window_summary"),
         "analytics_lifetime_summary": yt_data.get("analytics_lifetime_summary"),
         "computed_summary": yt_data.get("computed_summary"),
+        "ist_posting_time_performance": yt_timing,
+        "duration_performance": duration_matrix,
+        "bouncy_feature_performance": bouncy_features,
         "warnings": yt_data.get("warnings"),
         "all_videos": [
             {
                 "id": v.get("youtube_video_id"),
                 "type": v.get("video_type"),
                 "title": v.get("title"),
-                "pub": str(v.get("published_at") or "")[:10],
+                "pub_utc": str(v.get("published_at") or "")[:19],
+                "pub_ist": _parse_iso_to_ist(v.get("published_at")).strftime("%Y-%m-%d %H:%M IST") if _parse_iso_to_ist(v.get("published_at")) else "",
                 "dur_s": v.get("duration_sec"),
                 "views": v.get("views"),
                 "likes": v.get("likes"),
@@ -983,7 +1171,7 @@ def _build_llm_digest(yt_data, ig_data):
                 "meta": (v.get("pravaah_meta") or {}).get("signature") or (v.get("pravaah_meta") or {}).get("director_notes") or "",
                 "comments_sample": v.get("viewer_comments") or [],
             }
-            for v in (yt_data.get("videos") or [])
+            for v in yt_videos
         ],
     }
 
@@ -993,12 +1181,14 @@ def _build_llm_digest(yt_data, ig_data):
         "account": ig_data.get("account"),
         "account_window_summary": ig_data.get("account_window_summary"),
         "computed_summary": ig_data.get("computed_summary"),
+        "ist_posting_time_performance": ig_timing,
         "warnings": ig_data.get("warnings"),
         "all_media": [
             {
                 "id": m.get("instagram_media_id"),
                 "fmt": f"{m.get('media_product_type')}:{m.get('media_type')}",
-                "pub": str(m.get("timestamp") or "")[:10],
+                "pub_utc": str(m.get("timestamp") or "")[:19],
+                "pub_ist": _parse_iso_to_ist(m.get("timestamp")).strftime("%Y-%m-%d %H:%M IST") if _parse_iso_to_ist(m.get("timestamp")) else "",
                 "caption": str(m.get("caption") or "")[:90],
                 "views": m.get("views"),
                 "reach": m.get("reach"),
@@ -1012,70 +1202,96 @@ def _build_llm_digest(yt_data, ig_data):
                 "meta": (m.get("pravaah_meta") or {}).get("signature") or (m.get("pravaah_meta") or {}).get("director_notes") or "",
                 "comments_sample": m.get("viewer_comments") or [],
             }
-            for m in (ig_data.get("media") or [])
+            for m in ig_media
         ],
     }
-    return yt_compact, ig_compact
+    return yt_compact, ig_compact, {
+        "yt_ist_timing": yt_timing,
+        "ig_ist_timing": ig_timing,
+        "duration_performance": duration_matrix,
+        "bouncy_feature_performance": bouncy_features,
+        "platform_health": platform_health,
+    }
 
 
 def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note=""):
-    """Uses Gemini to derive strictly grounded, truthful cause-and-effect observations."""
-    yt_digest, ig_digest = _build_llm_digest(yt_data, ig_data)
+    """Uses Gemini to derive strictly grounded, brutal cause-and-effect viral growth conclusions."""
+    yt_digest, ig_digest, deterministic_matrices = _build_llm_digest(yt_data, ig_data, channel_pair=channel_pair)
     pair_label = (
-        "Pair 1 (Pravaah procedural physics/geometry ASMR loops)"
+        "Pair 1 (Pravaah procedural physics/geometry ASMR loops - @loop.smooth)"
         if channel_pair == "pair1"
-        else ("Pair 2 (Bouncy 3D harmonic particle-sheet wave & polyphonic ASMR)" if channel_pair == "pair2" else channel_pair)
+        else ("Pair 2 (Bouncy 3D harmonic particle-sheet wave & polyphonic ASMR - @balls.bouncy)" if channel_pair == "pair2" else channel_pair)
     )
 
     prompt = f"""
-You are Pravaah's Chief Growth Analyst & Content Scientist.
-Analyze the COMPLETE YouTube and Instagram performance dataset below for "{pair_label}".
+You are Pravaah's Chief Viral Growth Scientist. You are BRUTALLY honest, obsessed with making channels go viral, and strictly grounded in data.
+Analyze the COMPLETE YouTube and Instagram performance dataset below for "{pair_label}", including the pre-computed IST posting-time windows, duration brackets, and feature matrices.
 
 OPTIONAL FOCUS NOTE: {note}
 
-YOUTUBE COMPLETE DATASET:
+YOUTUBE COMPLETE DATASET (with IST timing & feature matrices):
 {json.dumps(yt_digest, ensure_ascii=False)}
 
-INSTAGRAM COMPLETE DATASET:
+INSTAGRAM COMPLETE DATASET (with IST timing matrix):
 {json.dumps(ig_digest, ensure_ascii=False)}
 
+PLATFORM HEALTH DIAGNOSTICS:
+{json.dumps(deterministic_matrices["platform_health"], ensure_ascii=False)}
+
 STRICT TRUTHFULNESS & ANTI-HALLUCINATION RULES:
-1. Every single number you cite MUST come verbatim from `computed_summary`, `channel`/`account`, or `all_videos`/`all_media` above. NEVER invent, estimate, or round up numbers that are not in the JSON.
-2. If `status` is `missing_credentials` or `failed`, or if `retention_data_available` is `false`, state that explicitly and honestly. Do NOT fabricate retention percentages or missing platform stats.
-3. Cover ALL content formats present on the channel (`short` vs `long_form` on YouTube; `REELS`, `FEED:VIDEO`, `FEED:CAROUSEL_ALBUM`, `FEED:IMAGE` on Instagram).
+1. Every single number you cite MUST come verbatim from `computed_summary`, `ist_posting_time_performance`, `duration_performance`, `bouncy_feature_performance`, `channel`/`account`, or `all_videos`/`all_media` above. NEVER invent, estimate, or round up numbers.
+2. If `status` is `missing_credentials` or `failed`, or if `retention_data_available` is `false`, or if IG views=0 due to permissions, state that explicitly and honestly.
+3. Explicitly analyze:
+   - WHAT CONTENT WORKED BEST & WHY (visual hook, theme, shape, sound, material, duration, title packaging)
+   - WHAT FLOPPED & MUST BE KILLED IMMEDIATELY
+   - WHAT IST POSTING TIMES WORKED BEST vs WORST (cite exact IST windows & median/avg views!)
+   - WHAT NEW HYPOTHESES / EXPERIMENTS TO TEST NEXT (keeping 100% uniqueness — zero repetition!)
 
 Return ONLY valid JSON matching this exact schema:
 {{
-  "executive_diagnosis": "3-4 plain-English sentences citing exact numbers from computed_summary explaining what is working, what is underperforming, and the #1 bottleneck",
-  "cross_platform_gap": "Specific comparison using exact numbers between YouTube and Instagram performance across formats",
+  "executive_diagnosis": "3-4 blunt, high-signal sentences citing exact numbers explaining what is growing, what is stalling, and the #1 viral lever right now",
+  "cross_platform_gap": "Specific comparison using exact numbers between YouTube and Instagram",
+  "timing_conclusions": "Exact IST posting window analysis: which IST windows got highest views/engagement vs lowest, and whether to shift or test new windows",
+  "recommended_publish_slots_ist": ["05:30", "17:30"],
+  "recommended_daily_posts": 2,
   "per_video_autopsies": [
     {{
       "title_or_id": "Exact video title or ID",
       "verdict": "winner | promising | stalled",
-      "root_cause": "Specific creative/hook/audio/duration reason grounded in its exact metrics",
+      "root_cause": "Specific creative/hook/audio/timing/duration reason grounded in exact metrics",
       "actionable_fix": "Concrete tweak for future videos"
     }}
   ],
-  "winning_formulas": ["Specific visual + audio + hook patterns proven by top performers"],
-  "kill_list": ["Specific visual styles, hook phrasing, or durations proven weak by bottom performers"],
-  "next_trend_analyzer_directive": "One dense, concrete instruction sentence to feed into future content generation",
-  "whatsapp_brief_for_dk": "3-4 crisp, candid sentences with exact verified stats summarizing the real truth for DK"
+  "winning_formulas": ["Specific proven visual + audio + hook + timing patterns backed by numbers"],
+  "kill_list": ["Specific visual styles, themes, durations, or posting habits proven weak — STOP immediately"],
+  "creative_experiments": ["2-3 concrete, totally fresh viral experiments to run next (zero similarity to past flops or repeats)"],
+  "next_trend_analyzer_directive": "One dense, concrete creative + audio + hook + duration directive for upcoming content generation",
+  "whatsapp_brief_for_dk": "3-4 crisp, candid human sentences with exact verified numbers, best IST timing insight, and the next strategic pivot for DK"
 }}
 """
     try:
-        return engine.generate_json(prompt, use_search=False, temperature=0.2, timeout=130)
+        res = engine.generate_json(prompt, use_search=False, temperature=0.2, timeout=140)
+        res["deterministic_matrices"] = deterministic_matrices
+        return res
     except Exception as e:
         return {
             "executive_diagnosis": f"Raw metrics collected successfully; automated Gemini synthesis skipped ({str(e)[:120]}).",
+            "timing_conclusions": "See deterministic_matrices.yt_ist_timing and ig_ist_timing.",
+            "recommended_publish_slots_ist": ["05:30", "17:30"],
+            "recommended_daily_posts": 2,
             "winning_formulas": [],
             "kill_list": [],
+            "creative_experiments": [],
             "next_trend_analyzer_directive": "",
             "whatsapp_brief_for_dk": "",
+            "deterministic_matrices": deterministic_matrices,
         }
 
 
 def fetch_brain_state(worker_url):
-    r = requests.get(f"{worker_url.rstrip('/')}/state", timeout=20)
+    tok = env_clean("APP_SECRET") or env_clean("PRAVAAH_CALLBACK_SECRET")
+    headers = {"X-Pravaah-Secret": tok, "Authorization": f"Bearer {tok}"} if tok else {}
+    r = requests.get(f"{worker_url.rstrip('/')}/state", headers=headers, timeout=20)
     r.raise_for_status()
     return r.json()
 
