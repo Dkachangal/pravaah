@@ -154,22 +154,36 @@ RENDER_FX_CHEATSHEET = """EXACT `import render_fx as fx` API REFERENCE (USE ONLY
 - `fx.make_studio_backdrop(width, height, top_rgb=(7,8,20), bottom_rgb=(3,4,11), vignette=0.35)` -> `(H, W, 3)` float32 BGR backdrop
 - `fx.hex_to_rgb("#ff00aa")` -> `(R, G, B)` int tuple
 - `fx.spectrum_color(t, s=0.88, v=1.0, hue_start=0.52, hue_span=0.85)` / `fx.hsv_to_rgb(h, s, v)` / `fx.lerp_color(c1, c2, t)` -> `(R, G, B)`
-- `frame = fx.StudioFrame(backdrop)` (attributes: `frame.base` float32 BGR canvas, `frame.glow` float32 BGR additive bloom buffer; aliases `frame.img`/`frame.canvas` -> `frame.base`):
-  * `frame.draw_orb(x, y, radius, color_rgb, alpha=1.0, glow_boost=0.95, hot_core=0.55)`
-  * `frame.draw_trail(points_list, radius, color_rgb, max_alpha=0.62, glow_boost=0.45, shrink=0.45)`
-  * `frame.draw_peg(x, y, radius, base_rgb=(145,160,200), flash=0.0, flash_rgb=(255,255,255))`
-  * `frame.draw_ring(cx, cy, radius, color_rgb, thickness=3, glow_boost=0.75, start_deg=0.0, end_deg=360.0)`
-  * `frame.draw_arc(cx, cy, radius, start_deg, end_deg, color_rgb, thickness=3, glow_boost=0.75)`
-  * `frame.draw_circle(cx, cy, radius, color_rgb, filled=True, thickness=2, alpha=1.0, glow_boost=0.65)`
-  * `frame.draw_ellipse(cx, cy, rx, ry, color_rgb, angle_deg=0.0, filled=True, thickness=2, glow_boost=0.55)`
-  * `frame.draw_polygon(points_xy_list, color_rgb, filled=True, thickness=2, alpha=1.0, glow_boost=0.45)`
-  * `frame.draw_polyline(points_xy_list, color_rgb, closed=False, thickness=2, alpha=1.0, glow_boost=0.55)`
-  * `frame.draw_line(p1, p2, color_rgb, thickness=2, glow_boost=0.55)`
-  * `frame.draw_ripple(cx, cy, radius, color_rgb, intensity=0.7)`
-  * `frame.draw_rect(x0, y0, x1, y1, color_rgb, filled=True, thickness=2, glow_boost=0.4)`
-  * `frame.draw_counter(text, y=86, font_size=48, color_rgb=(245,248,255))`
-  * `frame.finalize(bloom_strength=0.85, bloom_radius=21)` -> `(height, width, 3)` uint8 RGB!
-- MUSICAL SCALE HELPERS (NOTE THE DIFFERENCE BETWEEN SINGULAR AND PLURAL!):
+- BUILT-IN ZERO-OVERLAP 2D PHYSICS ENGINE (`fx.PhysicsWorld2D` — USE THIS FOR ANY BALLS/RACES/MAZES/PLINKO/RINGS/BINS SO BALLS NEVER OVERLAP OR TUNNEL THROUGH WALLS!):
+  * `world = fx.PhysicsWorld2D(width=720, height=1280, gravity=920.0, restitution=0.84, damping=0.9992, substeps=4)`
+  * `world.add_ball(x, y, vx=0.0, vy=0.0, radius=13.0, color="#22d3ee", team="CYAN", trail_len=12)` -> ball dict (`b["x"], b["y"], b["vx"], b["vy"], b["r"], b["team"], b["active"]`)
+  * `world.add_peg(x, y, radius=7.0, color=(135,155,200), flash_color=None)`
+  * `world.add_segment(x1, y1, x2, y2, thickness=4.0, color=(80,130,210), restitution=0.84)` (maze walls, funnels, ramps, column dividers, floors!)
+  * `world.add_ring(cx, cy, radius, gap_angle_deg=0.0, gap_size_deg=48.0, angular_vel_deg=55.0, color="#22d3ee", thickness=4.0, restitution=0.98)` (rotating slotted ring with exact gap escape!)
+  * `events = world.step(dt=1.0/fps, ball_collisions=True, bounds=(22, 195, width-22, height-30))` -> resolves all non-overlapping ball-ball, ball-peg, ball-segment, ball-ring, and wall collisions; returns list of `{"kind": "peg"|"segment"|"ring"|"ring_escape"|"ball"|"wall", "x", "y", "speed", "ball_idx", "other_idx", "color"}`!
+  * `snap = world.snapshot()` (store in `state["frames"]` during `init_state`!)
+  * `fx.PhysicsWorld2D.draw_snapshot(frame, snap, orb_glow=0.95, trail_alpha=0.52)` (renders all glowing walls, flashing pegs, slotted rings, trails & orbs in 1 fast call!)
+- `frame = fx.StudioFrame(backdrop)` (attributes: `frame.base` float32 BGR canvas, `frame.glow` float32 BGR bloom buffer; aliases `frame.img`/`frame.canvas` -> `frame.base`):
+  * COOL MODERN VIRAL HEADINGS & LIVE HUD (NEVER draw boring plain text or ugly gray boxes!):
+    - `frame.draw_heading(title, subtitle="", y=42, style="cyber"|"gold"|"fire"|"emerald"|"rainbow"|"neon", accent_rgb=None, size=56)` (vibrant neon gradient display title + dark outline + glowing accent beam + spaced subtitle!)
+    - `frame.draw_scoreboard([("CYAN", 14, "#22d3ee"), ("PINK", 19, "#f43f5e"), ...], y=148)` (sleek glowing team dots, live counts & animated mini progress bars!)
+    - `frame.draw_winner_banner("PINK WINS!", color_rgb="#f43f5e", y=600, progress=1.0)` (dramatic glowing finale reveal!)
+    - `frame.draw_counter(text, y=82, font_size=46, color_rgb=(245,248,255))` (sleek minimalist single live counter)
+  * 2D LUMINOUS PRIMITIVES:
+    - `frame.draw_orb(x, y, radius, color_rgb, alpha=1.0, glow_boost=0.95, hot_core=0.55)`
+    - `frame.draw_trail(points_list, radius, color_rgb, max_alpha=0.62, glow_boost=0.45, shrink=0.45)`
+    - `frame.draw_peg(x, y, radius, base_rgb=(145,160,200), flash=0.0, flash_rgb=(255,255,255))`
+    - `frame.draw_ring(cx, cy, radius, color_rgb, thickness=3, glow_boost=0.75, start_deg=0.0, end_deg=360.0)`
+    - `frame.draw_arc(cx, cy, radius, start_deg, end_deg, color_rgb, thickness=3, glow_boost=0.75)`
+    - `frame.draw_circle(cx, cy, radius, color_rgb, filled=True, thickness=2, alpha=1.0, glow_boost=0.65)`
+    - `frame.draw_ellipse(cx, cy, rx, ry, color_rgb, angle_deg=0.0, filled=True, thickness=2, glow_boost=0.55)`
+    - `frame.draw_polygon(points_xy_list, color_rgb, filled=True, thickness=2, alpha=1.0, glow_boost=0.45)`
+    - `frame.draw_polyline(points_xy_list, color_rgb, closed=False, thickness=2, alpha=1.0, glow_boost=0.55)`
+    - `frame.draw_line(p1, p2, color_rgb, thickness=2, glow_boost=0.55)`
+    - `frame.draw_ripple(cx, cy, radius, color_rgb, intensity=0.7)`
+    - `frame.draw_rect(x0, y0, x1, y1, color_rgb, filled=True, thickness=2, glow_boost=0.4)`
+    - `frame.finalize(bloom_strength=0.85, bloom_radius=21)` -> `(height, width, 3)` uint8 RGB!
+- MUSICAL SCALE HELPERS (NOTE SINGULAR vs PLURAL!):
   * `fx.scale_freq(index: int, scale_name="pentatonic", root_midi=60, octaves=3)` -> returns a **SINGLE `float` Hz**!
   * `fx.scale_freqs(count=16, scale_name="pentatonic", root_midi=60, octaves=3)` -> returns a **`list[float]`** of `count` frequencies!
   * Valid `scale_name`: `"pentatonic"`, `"minor_pentatonic"`, `"major"`, `"minor"`, `"lydian"`, `"dorian"`, `"hirajoshi"`.
@@ -224,17 +238,24 @@ def load_and_verify_scene_module(code_str, module_path, duration_sec):
     if peak_luma < 120.0:
         raise ValueError(f"Rendered scene is too dim/muddy (max pixel={peak_luma:.1f} < 120; use vibrant luminous colors & bloom)")
 
+    # Spatial coverage & real evolution QA (prevents tiny floating blobs or boring static loops!)
+    lit_ratio_mid = float(np.mean(np.max(f_mid, axis=2) > 38))
+    if lit_ratio_mid < 0.035:
+        raise ValueError(
+            f"Scene fills too little of the 720x1280 vertical stage (active lit area={lit_ratio_mid*100:.1f}% < 3.5%); make the flat 2D layout fill 70-85% of the screen!"
+        )
+
     motion_delta = max(
         float(np.mean(np.abs(f_q1.astype(np.float32) - f0.astype(np.float32)))),
         float(np.mean(np.abs(f_mid.astype(np.float32) - f0.astype(np.float32)))),
         float(np.mean(np.abs(f_q3.astype(np.float32) - f_mid.astype(np.float32)))),
     )
-    if motion_delta < 1.5:
-        raise ValueError(f"Rendered scene is nearly static across frames (max delta={motion_delta:.2f} < 1.5)")
+    if motion_delta < 2.2:
+        raise ValueError(f"Rendered scene barely evolves across frames (max delta={motion_delta:.2f} < 2.2); add real 2D progression, trails, and payoff!")
 
-    if dt_three_frames > 1.5:
+    if dt_three_frames > 1.8:
         raise TimeoutError(
-            f"Three test frames took {dt_three_frames:.2f}s (>1.5s budget for 60fps); use `render_fx.StudioFrame` + vectorized NumPy/cv2 instead of slow loops."
+            f"Three test frames took {dt_three_frames:.2f}s (>1.8s budget for 60fps); use `render_fx.StudioFrame` + `PhysicsWorld2D` instead of slow Python pixel loops."
         )
 
     # Preflight 3: test audio synthesis
@@ -269,12 +290,15 @@ BRAIN'S SELF-LEARNED CREATIVE RULES (obey strictly):
 CHANNEL INSIGHTS & WINNING PATTERNS TO HONOR:
 {json.dumps(insight_context, ensure_ascii=False)[:1800]}
 
-AESTHETIC BENCHMARK (WHAT MAKES THESE VIDEOS GO VIRAL):
-- Deep studio obsidian/midnight dark canvas (`fx.make_studio_backdrop(width, height)`), ZERO clutter, ZERO ugly text boxes or watermarks!
-- Silky **60 FPS** physics or exact harmonic wave mathematics with radiant, vibrant spectrum/neon/pastel glowing orbs, polygons, arcs, beams, pegs, or bars, bright specular white-tinted cores, smooth fading comet/ghost motion trails (`frame.draw_trail`), reactive impact flashes (`frame.draw_peg`, `frame.draw_ripple`), and lush multi-pass additive neon bloom (`frame.finalize(bloom_strength=0.85, bloom_radius=21)`).
-- Real visual payoff & progression from Frame 0 (instant bright motion, NEVER empty/blank/dark at u=0 — peak pixel brightness MUST be >= 150!) through a mesmerizing climax/stacking/alignment/cascade.
-- Optional minimalist live counter (`frame.draw_counter(f"BALLS  {{count}}")`) ONLY when the physics mechanic genuinely counts balls/bounces/escapes — otherwise pure clean full-bleed visuals with zero text!
-- Crisp, addictive **musical scale audio** (`fx.AudioMixer` + `fx.scale_freq`/`fx.scale_freqs`) where EVERY physical bounce, peg hit, wall impact, ring crossing, or wave turning point fires a warm harmonic note panned to the object's X position!
+AESTHETIC & ENGINEERING LAWS (WHY THESE FLAT 2D VIDEOS GO VIRAL):
+1. **100% PURE FLAT 2D ONLY — STRICTLY ZERO FAKE 3D!** NEVER write 3D projection matrices, z-coordinates, fake 3D toruses, gyroscopes, extruded 3D crystals, or perspective cameras! Even if the blueprint mentions anything 3D-sounding, ALWAYS execute it as a razor-sharp, full-frame **FLAT 2D** physics simulation or harmonic pattern!
+2. **USE `fx.PhysicsWorld2D` FOR ALL PHYSICS/BALLS/MAZES/RINGS/BINS**: Never write buggy ad-hoc collision loops where balls overlap or clip through walls! `fx.PhysicsWorld2D` gives you exact zero-overlap ball-ball separation, glowing flashing pegs, maze/funnel/column segments, and rotating slotted rings out of the box!
+3. **FULL-FRAME 9:16 VERTICAL COMPOSITION**: Fill 75-85% of the 720x1280 stage! Put cool heading/scoreboard at `y=42..185`, and span your active 2D playfield/pattern from `x=24..696` and `y=200..1225` (NEVER a tiny floating shape in the middle with huge dead black margins!).
+4. **COOL MODERN VIRAL HEADINGS**: If the blueprint has a `screen_heading` (or a natural competition/challenge hook like `"WHO WILL WIN?"`, `"CAN IT ESCAPE?"`, `"WAIT FOR THE SYNC"`), render it using `frame.draw_heading(title, subtitle, y=42, style="cyber"|"gold"|"fire"|"emerald"|"rainbow")` — and for team/column races, add `frame.draw_scoreboard(...)` + a dramatic `frame.draw_winner_banner(...)` in the final 2 seconds! If the blueprint has `screen_heading: ""`, keep it clean full-bleed visuals (or sleek `frame.draw_counter(...)` when counting).
+5. **INSTANT HOOK + REAL PROGRESSION + ADDICTIVE MUSICAL AUDIO**:
+   - Frame 0 (`u=0`) MUST ALREADY have bright luminous motion & elements in action (peak brightness >= 150!).
+   - Every 2-3 seconds must show clear visual escalation (balls racing, columns filling, rings breaking, waves aligning, scores changing).
+   - Every collision/bounce/peg/ring/turning-point triggers a crisp stereo-panned musical note via `fx.AudioMixer` + `fx.scale_freq` (cap at <= 1200 notes so audio stays ultra-clean and musical!).
 
 {RENDER_FX_CHEATSHEET}
 

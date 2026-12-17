@@ -494,9 +494,9 @@ def _post_callback(worker, secret, payload):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--channel-pair", default=env("INPUT_CHANNEL_PAIR") or "pair1")
-    ap.add_argument("--niche", default=env("INPUT_NICHE") or "oddly satisfying 60fps luminous 2D physics, harmonic patterns and musical ASMR animations")
+    ap.add_argument("--niche", default=env("INPUT_NICHE") or "oddly satisfying flat 2D physics simulations, ball races, harmonic waves and musical ASMR shorts")
     ap.add_argument("--instructions", default=env("INPUT_INSTRUCTIONS") or
-                    "Find top viral satisfying physics/pattern trends right now and design original 16-20s 720x1280 60fps luminous 2D physics & musical kinetic blueprints.")
+                    "Combine live viral trends and our channel insights to design original 16-20s 720x1280 60fps FLAT 2D luminous physics & satisfying pattern blueprints with strong viewer hooks.")
     ap.add_argument("--count", type=int, default=int(env("INPUT_COUNT", "3") or 3))
     a = ap.parse_args()
     count = max(1, min(6, a.count))
@@ -531,12 +531,17 @@ def main():
         [p.get("concept_title", "") for p in prev_q[-40:] if isinstance(p, dict) and p.get("concept_title")]
         + [v.get("concept_title", "") for v in prev_sr[-40:] if isinstance(v, dict) and v.get("concept_title")]
     ))
-    learn = (((brain.get("latest_insights") or {}).get(a.channel_pair) or {}).get("strategic_analysis")) or {}
+    raw_pair_ins = (brain.get("latest_insights") or {}).get(a.channel_pair) or {}
+    learn = raw_pair_ins.get("strategic_analysis") or {}
+    perf_summary = {
+        "top_videos": (raw_pair_ins.get("top_videos") or raw_pair_ins.get("top_performers") or [])[:5],
+        "worst_videos": (raw_pair_ins.get("worst_videos") or raw_pair_ins.get("bottom_performers") or [])[:5],
+    }
     strategy_pair = ((brain.get("strategy_state") or {}).get(a.channel_pair)) or {}
     self_rules = brain.get("self_rules") or []
     active_exps = [e for e in (brain.get("experiments") or []) if isinstance(e, dict) and e.get("status") == "active"]
 
-    prompt = f"""You are a viral short-form content strategist and technical blueprint writer for Pravaah.
+    prompt = f"""You are an elite viral short-form content strategist & 2D physics game/pattern designer for Pravaah Pair 1 (@loop.smooth).
 DATE (UTC): {datetime.now(timezone.utc):%Y-%m-%d}
 CHANNEL PAIR: {a.channel_pair}
 NICHE: {a.niche}
@@ -544,42 +549,40 @@ INSTRUCTIONS: {a.instructions}
 
 BRAIN'S SELF-LEARNED VIRAL RULES (strictly obey): {json.dumps(self_rules, ensure_ascii=False)[:1400]}
 BRAIN'S ACTIVE EXPERIMENTS TO TEST: {json.dumps(active_exps, ensure_ascii=False)[:1000]}
-OUR CHANNEL'S INSIGHT FINDINGS (apply strictly): {json.dumps(learn, ensure_ascii=False)[:2500]}
+OUR CHANNEL'S INSIGHT FINDINGS (apply strictly — double down on winners, eliminate flops): {json.dumps(learn, ensure_ascii=False)[:2500]}
+OUR CHANNEL'S RECENT TOP & WORST VIDEOS: {json.dumps(perf_summary, ensure_ascii=False)[:1200]}
 ACTIVE STRATEGY (winners, kill list): {json.dumps(strategy_pair, ensure_ascii=False)[:1600]}
-VIRAL YOUTUBE SHORTS (by views/hour): {json.dumps(yt[:12], ensure_ascii=False)[:3200]}
-INSTAGRAM REELS SIGNALS: {json.dumps(ig[:10], ensure_ascii=False)[:2000] if ig else "unavailable this run - rely on your knowledge of current Reels trends in this niche"}
-SEARCH AUTOCOMPLETE (what people search now): {json.dumps(auto, ensure_ascii=False)[:900]}
-WEB/NEWS/REDDIT: {json.dumps(web[:15], ensure_ascii=False)[:1800]}
+LIVE VIRAL YOUTUBE SHORTS (by views/hour): {json.dumps(yt[:12], ensure_ascii=False)[:3200]}
+LIVE INSTAGRAM REELS SIGNALS: {json.dumps(ig[:10], ensure_ascii=False)[:2000] if ig else "unavailable this run - rely on your knowledge of current Reels trends in this niche"}
+SEARCH AUTOCOMPLETE (what people search right now): {json.dumps(auto, ensure_ascii=False)[:900]}
+WEB/NEWS/REDDIT TRENDS: {json.dumps(web[:15], ensure_ascii=False)[:1800]}
 BRAIN CONTEXT: {str(brain.get("consciousness", ""))[:1000]}
-ALL PAST CONCEPTS (ZERO SIMILARITY ALLOWED — NEVER REPEAT ANY MECHANISM, MATERIAL, OR VISUAL MOTIF):
+ALL PAST CONCEPTS (ZERO SIMILARITY ALLOWED — NEVER REPEAT ANY MECHANIC, PALETTE, OR MOTIF):
 {json.dumps(recent_titles, ensure_ascii=False)}
 
-PAIR 1 VISUAL & AUDIO SIGNATURE (STUDIO 60 FPS LUMINOUS 2D PHYSICS & HARMONIC PATTERNS):
-- Visual Craft: Deep dark obsidian/midnight studio canvas, razor-sharp anti-aliased glowing 2D geometric elements (radiant orbs with hot white specular cores, arcs, rings, beams, pegs, waves, trails, bars, lattices), silky fading comet/ghost trails, reactive impact flashes & ripples, and lush additive neon bloom at **60 FPS**.
-- Audio Craft: Addictive, crisp **musical scale ASMR audio** (marimba, crystal, kalimba, glass, harp, piano, bell, thock, sub — stereo panned to X position with soft studio reverb) where EVERY physical bounce, collision, peg hit, ring crossing, or harmonic turning point plays a musical note in a coherent scale (pentatonic, major, lydian, minor pentatonic, hirajoshi, dorian).
-- Clean Full-Bleed Composition: ZERO ugly static text banners, ZERO hook pill boxes, ZERO watermarks! Only specify an optional sleek minimalist live simulation counter (`dynamic_counter_label`, e.g. `"BALLS"`, `"BOUNCES"`, `"ESCAPED"`) when the physics mechanic genuinely grows or counts dynamically; otherwise set `dynamic_counter_label` to `""` for pure hypnotic visuals.
+STRICT FLAT-2D RULE & ANTI-3D BAN (CRITICAL — READ CAREFULLY!):
+- Pair 1 is **100% PURE FLAT 2D** rendered at 720x1280 @ 60 FPS with our built-in zero-overlap 2D physics engine (`PhysicsWorld2D`: non-overlapping balls, flashing pegs, maze/funnel/column walls, rotating slotted rings) + luminous neon glow + musical scale audio (`AudioMixer`) + stylish neon-gradient headings (`draw_heading`, `draw_scoreboard`, `draw_winner_banner`).
+- **STRICTLY FORBIDDEN (ZERO TOLERANCE)**: NEVER pitch 3D objects, fake 3D perspective/projection, gyroscopes, toruses, 3D valves, 3D crystals/prisms, raymarched shaders, porcelain/titanium sculptures, or orbiting cameras! Flat 2D looks 10x cleaner, sharper, and goes 10x more viral!
+- **FULL-FRAME 9:16 COMPOSITION**: Action MUST span 75%+ of the vertical 720x1280 screen (top cool heading/scoreboard at y=44..185, full active 2D playfield/pattern from y=200 to y=1220) — NEVER a tiny floating shape surrounded by empty space!
 
-STRICT UNIQUENESS & VIRAL CRAFT RULES (ZERO HARDCODING — INFINITE VARIETY):
-1. Every single blueprint MUST invent a COMPLETELY ORIGINAL physical/mathematical mechanic, color palette, motion geometry, and musical timbre — ZERO similarity to ALL PAST CONCEPTS AND to the other blueprints in this batch.
-2. Think broadly across the entire universe of hypnotic 60fps 2D physics & mathematical pattern art — NEVER get stuck repeating the same 2-3 ideas! Explore wildly diverse mechanisms such as:
-   - Harmonic phase-sync waves, polyrhythmic orbital chimes, rotating chord-striking polygons, Lissajous luminous string harps, phase-locking spiral lattices, double-pendulum ink trails;
-   - Gravity & collision cascades: multi-stage pinball/plinko color sorters, multiplying balls escaping rotating slotted rings, shrinking/growing arena bounce accelerators, magnetic orbital slingshots, Newton's cradle wave transfers, funnel-to-chamber packing simulations;
-   - Optical & geometric kinetics: laser beam mirror-polygon reflection labyrinths, domino spiral light-chains, acoustic Chladni dot convergence, Spirograph neon-thread weavers, bouncing musical chord triangles, gravity-well particle dances, interlocking gear-chime clocks, recursive fractal pulse blooms.
-   (These are ONLY creative sparks — invent fresh twists and completely new mechanics every single run!)
-3. Scroll-stop 0.0-1.0s hook: Frame 0 MUST already have bright luminous elements in motion (NEVER start empty or dark). Design an unmistakable escalation or Zeigarnik payoff (e.g., chaos-to-perfect-alignment, exponential ball multiplication, bin-filling climax, or seamless hypnotic phase reunion).
-4. EXACT 60 FPS RENDERABILITY: Another AI will code each blueprint directly using Python + NumPy + OpenCV (`cv2`) + our `render_fx` 60fps neon bloom & musical DSP toolkit (pre-simulating stateful 2D physics or exact harmonic equations in <25ms/frame). NEVER write unrenderable fake-3D CGI buzzwords (no "raymarched SSS porcelain", no "photorealistic fluid shaders"). Specify crystal-clear 2D geometry, exact collision/harmonic rules, vibrant glowing hex palette, trail/flash behavior, and musical scale + trigger rule!
+VIRAL HOOK, STORY ARC & INFINITE VARIETY (ZERO HARDCODING!):
+1. **Instant 0.5s Viewer Hook**: Every video MUST make a scrolling viewer IMMEDIATELY curious to watch until the final second — through a clear visual question, competition, escalation, or hypnotic reveal (e.g., team races through a 2D maze/obstacle course into collector columns, multiplying balls packing a chamber, a ball escaping nested spinning slotted rings with rising pitch, rainbow plinko/funnel color sorting, harmonic pendulum/wave phase sync, laser mirror reflection reaching a core, shrinking battle arena, domino chain spirals, gravity-well sorting, etc. — these are ONLY sparks; invent fresh original 2D concepts driven by the Live Trends + Insights above!).
+2. **Real Progression & Climax (NO Boring Static Loops!)**: Frame 0 must ALREADY have bright glowing action. Every 2-3 seconds must visibly escalate (more balls, faster bounces, rising columns, rings breaking, closer scores, approaching sync) leading to an unmistakable payoff/winner/alignment in the final seconds!
+3. **Cool Modern Typography (Optional, Never Boring)**: Include a punchy 2-4 word `screen_heading` (e.g., `"WHO WILL WIN?"`, `"CAN IT ESCAPE?"`, `"WAIT FOR THE SYNC"`, `"1 BALL TO 120"`) and optional short `heading_subtitle` + `heading_style` (`"cyber"|"gold"|"fire"|"emerald"|"rainbow"`), OR set `screen_heading` to `""` when pure full-bleed hypnotic symmetry works better! Also specify `use_scoreboard: true/false` when teams/columns compete.
+4. **Addictive Musical Scale ASMR Audio**: Every bounce, peg hit, wall impact, ring escape, or phase turn triggers a crisp musical note (`marimba`, `crystal`, `kalimba`, `glass`, `harp`, `piano`, `bell`, `thock`) in a coherent scale (`pentatonic`, `minor_pentatonic`, `major`, `lydian`, `dorian`, `hirajoshi`) with stereo X-panning!
+5. **100% Uniqueness**: Zero overlap in mechanic, visual layout, or palette with `ALL PAST CONCEPTS` OR with other blueprints in this batch. Explicitly tie each concept to either a Live Trend signal or a Channel Insight finding!
 
 Return ONLY one valid JSON object with this schema:
 {{"channel_pair":"{a.channel_pair}","niche":"{a.niche}",
-"trend_summary":"3-4 sentences on what satisfying physics/pattern concepts are trending now and what we are testing",
+"trend_summary":"3-4 sentences synthesizing live trends + our channel insights and what fresh 2D viral hooks we are testing",
 "winning_patterns":{{"hooks":[""],"visual_mechanics":[""],"audio_triggers":[""],"optimal_duration_sec":18}},
-"content_prompts":[{{"prompt_id":"unique-kebab-case-id","concept_title":"","production_mode":"luminous_2d_physics_60fps","duration_sec":18,
-"fps":60,"resolution":"720x1280","dynamic_counter_label":"",
-"visual_spec":{{"scene_concept":"","physics_and_math_model":"","glow_and_trail_design":"","climax_and_payoff":"",
-"background_style":"deep obsidian midnight gradient","color_palette":["#hex","#hex","#hex","#hex","#hex"],"loop_or_ending":""}},
-"audio_spec":{{"timbre":"marimba|crystal|kalimba|glass|harp|piano|bell|thock","scale":"pentatonic|minor_pentatonic|major|lydian|dorian|hirajoshi","sync_rule":""}},
-"caption":"engaging short caption with a curiosity or DM-share trigger (no #Shorts)","hashtags":["#a","#b","#c","#d","#e","#f"],
-"trend_reference":"which signal or pattern inspired this"}}]}}
+"content_prompts":[{{"prompt_id":"unique-kebab-case-id","concept_title":"","production_mode":"flat_2d_physics_60fps","duration_sec":18,
+"fps":60,"resolution":"720x1280","screen_heading":"2-4 PUNCHY WORDS OR EMPTY","heading_subtitle":"OPTIONAL SHORT SUBTITLE OR EMPTY","heading_style":"cyber|gold|fire|emerald|rainbow","use_scoreboard":false,
+"visual_spec":{{"scene_concept":"clear flat 2D concept & viewer hook","physics_and_layout_2d":"exact flat 2D layout spanning y=200..1220 (walls, pegs, rings, bins, columns, balls, or wave rows)","glow_and_trail_design":"neon palette, trails, impact flashes","escalation_and_climax":"exact progression from 0s -> mid -> finale/winner",
+"background_style":"deep obsidian midnight gradient","color_palette":["#hex","#hex","#hex","#hex","#hex"]}},
+"audio_spec":{{"timbre":"marimba|crystal|kalimba|glass|harp|piano|bell|thock","scale":"pentatonic|minor_pentatonic|major|lydian|dorian|hirajoshi","sync_rule":"exact physical event -> musical note mapping"}},
+"caption":"engaging short caption with a comment prediction or DM-share trigger (no #Shorts)","hashtags":["#a","#b","#c","#d","#e","#f"],
+"trend_reference":"which live trend signal AND/OR channel insight inspired this"}}]}}
 """
     try:
         analysis = call_gemini(prompt, max_retries_per_model=2, timeout=180, use_search=env("TREND_USE_SEARCH") == "1")

@@ -458,6 +458,213 @@ class StudioFrame:
         self.base[y0:y1] = self.base[y0:y1] * (1.0 - m) + col * m
         self.glow[y0:y1] += col * m * 0.35
 
+    def draw_heading(
+        self,
+        title: str,
+        subtitle: str = "",
+        y: int = 44,
+        style: str = "cyber",
+        accent_rgb=None,
+        size: int = 56,
+    ) -> None:
+        """
+        Draws a sleek, modern viral-Shorts-style neon gradient heading with crisp dark stroke,
+        colored bloom halo, tapered glowing accent divider, and optional spaced subtitle.
+        Styles: 'cyber' (cyan->violet), 'gold' (champagne->amber), 'fire' (yellow->rose->magenta),
+                'emerald' (mint->cyan), 'rainbow', or 'neon' (white->accent_rgb).
+        """
+        title_s = str(title or "").strip().upper()
+        if not title_s:
+            return
+        cache_key = ("heading", self.w, title_s, str(subtitle or "").strip().upper(), str(style).lower(), hex_to_rgb(accent_rgb) if accent_rgb else None, int(size))
+        cached = _HEADING_CACHE.get(cache_key)
+        if cached is None:
+            # Auto-fit font size cleanly inside 86% of frame width
+            fsz = max(24, min(74, int(size)))
+            font = _load_bold_font(fsz)
+            tmp_probe = ImageDraw.Draw(Image.new("L", (16, 16), 0))
+            while fsz > 24:
+                bb = tmp_probe.textbbox((0, 0), title_s, font=font)
+                if (bb[2] - bb[0]) <= int(self.w * 0.86):
+                    break
+                fsz -= 3
+                font = _load_bold_font(fsz)
+
+            bb = tmp_probe.textbbox((0, 0), title_s, font=font)
+            tw, th = max(1, bb[2] - bb[0]), max(1, bb[3] - bb[1])
+            tx = (self.w - tw) // 2 - bb[0]
+            pad_top = 12
+            sub_s = str(subtitle or "").strip().upper()
+            sub_h = 34 if sub_s else 0
+            band_h = th + pad_top + 24 + sub_h
+
+            # Render crisp text mask + thicker dark outline stroke mask
+            text_mask_img = Image.new("L", (self.w, band_h), 0)
+            stroke_mask_img = Image.new("L", (self.w, band_h), 0)
+            d_txt = ImageDraw.Draw(text_mask_img)
+            d_str = ImageDraw.Draw(stroke_mask_img)
+            d_str.text((tx, pad_top - bb[1]), title_s, font=font, fill=255, stroke_width=4, stroke_fill=255)
+            d_txt.text((tx, pad_top - bb[1]), title_s, font=font, fill=255)
+
+            tmask = np.asarray(text_mask_img, dtype=np.float32) / 255.0
+            smask = np.asarray(stroke_mask_img, dtype=np.float32) / 255.0
+            # Soft drop shadow shifted down 4px
+            shadow = np.zeros_like(smask)
+            shadow[4:, :] = smask[:-4, :] * 0.72
+
+            # Build smooth diagonal/horizontal gradient in BGR float32
+            st = str(style or "cyber").lower()
+            if st == "gold":
+                stops = [(255, 250, 210), (251, 191, 36), (249, 115, 22)]
+                glow_rgb = (251, 191, 36)
+            elif st == "fire":
+                stops = [(254, 240, 138), (251, 113, 133), (236, 72, 153)]
+                glow_rgb = (244, 63, 94)
+            elif st == "emerald":
+                stops = [(220, 252, 231), (52, 211, 153), (34, 211, 238)]
+                glow_rgb = (52, 211, 153)
+            elif st == "rainbow":
+                stops = [(34, 211, 238), (168, 85, 247), (244, 63, 94), (251, 191, 36)]
+                glow_rgb = (168, 85, 247)
+            elif st == "neon" and accent_rgb is not None:
+                acc = hex_to_rgb(accent_rgb)
+                stops = [(255, 255, 255), lerp_color((255, 255, 255), acc, 0.55), acc]
+                glow_rgb = acc
+            else:  # cyber (electric white-cyan -> sky -> neon violet)
+                stops = [(235, 252, 255), (56, 189, 248), (192, 132, 252)]
+                glow_rgb = hex_to_rgb(accent_rgb) if accent_rgb else (56, 189, 248)
+
+            # Horizontal + slight vertical glossy sweep across the title span
+            x_left = max(0, (self.w - tw) // 2)
+            x_span = max(1.0, float(tw))
+            gx = np.clip((np.arange(self.w, dtype=np.float32) - x_left) / x_span, 0.0, 1.0)[None, :]
+            gy = np.linspace(0.0, 1.0, band_h, dtype=np.float32)[:, None]
+            grad_u = np.clip(gx * 0.72 + gy * 0.28, 0.0, 1.0)
+            n_seg = len(stops) - 1
+            grad_bgr = np.zeros((band_h, self.w, 3), dtype=np.float32)
+            for s_i in range(n_seg):
+                lo_u = s_i / float(n_seg)
+                hi_u = (s_i + 1) / float(n_seg)
+                local_t = np.clip((grad_u - lo_u) / max(1e-5, hi_u - lo_u), 0.0, 1.0)
+                mask_seg = (grad_u >= lo_u) & (grad_u <= hi_u + (1e-3 if s_i == n_seg - 1 else 0.0))
+                c0 = np.array([stops[s_i][2], stops[s_i][1], stops[s_i][0]], dtype=np.float32)
+                c1 = np.array([stops[s_i + 1][2], stops[s_i + 1][1], stops[s_i + 1][0]], dtype=np.float32)
+                blended = c0[None, None, :] * (1.0 - local_t[:, :, None]) + c1[None, None, :] * local_t[:, :, None]
+                grad_bgr = np.where(mask_seg[:, :, None], blended, grad_bgr)
+
+            # Subtle tapered glowing underline bar below title
+            bar_y = pad_top + th + 9
+            bar_half = min(int(tw * 0.42), int(self.w * 0.34))
+            bar_mask = np.zeros((band_h, self.w), dtype=np.float32)
+            if 0 <= bar_y < band_h - 3 and bar_half > 10:
+                xs = np.abs(np.arange(self.w, dtype=np.float32) - self.w * 0.5)
+                bar_profile = np.clip(1.0 - xs / float(bar_half), 0.0, 1.0) ** 1.4
+                bar_mask[bar_y : bar_y + 3, :] = bar_profile[None, :]
+
+            # Optional crisp spaced subtitle below accent bar
+            sub_mask = np.zeros((band_h, self.w), dtype=np.float32)
+            if sub_s:
+                sub_font = _load_bold_font(20)
+                spaced = "  ".join(sub_s) if len(sub_s) <= 18 else sub_s
+                sbb = tmp_probe.textbbox((0, 0), spaced, font=sub_font)
+                stw = max(1, sbb[2] - sbb[0])
+                if stw > int(self.w * 0.88):
+                    spaced = sub_s
+                    sbb = tmp_probe.textbbox((0, 0), spaced, font=sub_font)
+                    stw = max(1, sbb[2] - sbb[0])
+                sub_img = Image.new("L", (self.w, band_h), 0)
+                ImageDraw.Draw(sub_img).text(((self.w - stw) // 2 - sbb[0], bar_y + 9 - sbb[1]), spaced, font=sub_font, fill=255)
+                sub_mask = np.asarray(sub_img, dtype=np.float32) / 255.0
+
+            glow_col_bgr = np.array([glow_rgb[2], glow_rgb[1], glow_rgb[0]], dtype=np.float32)[None, None, :]
+            cached = (band_h, tmask[:, :, None], smask[:, :, None], shadow[:, :, None], grad_bgr, bar_mask[:, :, None], sub_mask[:, :, None], glow_col_bgr)
+            if len(_HEADING_CACHE) > 32:
+                _HEADING_CACHE.clear()
+            _HEADING_CACHE[cache_key] = cached
+
+        band_h, tm, sm, sh, grad_bgr, bm, subm, glow_col = cached
+        y0 = max(0, int(y))
+        y1 = min(self.h, y0 + band_h)
+        mh = y1 - y0
+        if mh <= 0:
+            return
+        roi = self.base[y0:y1]
+        # Dark drop shadow + dark crisp outline stroke
+        roi = roi * (1.0 - sh[:mh] * 0.70)
+        roi = roi * (1.0 - sm[:mh] * 0.88) + np.array([8.0, 10.0, 18.0], dtype=np.float32) * (sm[:mh] * 0.88)
+        # Gradient text fill + luminous accent bar + crisp silver-white subtitle
+        roi = roi * (1.0 - tm[:mh]) + grad_bgr[:mh] * tm[:mh]
+        roi = np.clip(roi + glow_col * bm[:mh] * 0.95, 0.0, 255.0)
+        roi = roi * (1.0 - subm[:mh] * 0.92) + np.array([245.0, 232.0, 220.0], dtype=np.float32) * (subm[:mh] * 0.92)
+        self.base[y0:y1] = roi
+        # Colored neon outer glow for bloom pass
+        self.glow[y0:y1] += grad_bgr[:mh] * tm[:mh] * 0.45 + glow_col * bm[:mh] * 0.95
+
+    def draw_scoreboard(
+        self,
+        items: list[tuple[str, int | float, object]],
+        y: int = 152,
+    ) -> None:
+        """
+        Draws sleek live neon team/category score indicators horizontally across the top:
+        items = [("CYAN", 14, "#22d3ee"), ("PINK", 19, "#f43f5e"), ("GOLD", 11, "#fbbf24")]
+        """
+        if not items:
+            return
+        n = len(items)
+        margin = 34
+        usable_w = self.w - 2 * margin
+        slot_w = usable_w / float(n)
+        max_val = max([float(v) for _, v, _ in items] + [1.0])
+        font = _load_bold_font(22)
+        tmp_probe = ImageDraw.Draw(Image.new("L", (16, 16), 0))
+        for i, (label, val, col) in enumerate(items):
+            cx = margin + slot_w * (i + 0.5)
+            c_rgb = hex_to_rgb(col)
+            # Glowing team dot + crisp text
+            txt = f"{str(label).upper()}  {int(round(float(val)))}"
+            bb = tmp_probe.textbbox((0, 0), txt, font=font)
+            tw = max(1, bb[2] - bb[0])
+            th = max(1, bb[3] - bb[1])
+            dot_x = cx - tw * 0.5 - 12
+            self.draw_orb(dot_x, y + th * 0.5, radius=6.5, color_rgb=c_rgb, alpha=1.0, glow_boost=0.85, hot_core=0.5)
+            # Render label text into small strip
+            img_t = Image.new("L", (tw + 10, th + 10), 0)
+            ImageDraw.Draw(img_t).text((2 - bb[0], 2 - bb[1]), txt, font=font, fill=255)
+            m = (np.asarray(img_t, dtype=np.float32) / 255.0)[:, :, None]
+            x0 = max(0, int(round(cx - tw * 0.5 + 4)))
+            y0 = max(0, int(round(y - 2)))
+            x1 = min(self.w, x0 + m.shape[1])
+            y1 = min(self.h, y0 + m.shape[0])
+            if x1 > x0 and y1 > y0:
+                mm = m[: y1 - y0, : x1 - x0]
+                tcol = np.array([252.0, 246.0, 240.0], dtype=np.float32)[None, None, :]
+                self.base[y0:y1, x0:x1] = self.base[y0:y1, x0:x1] * (1.0 - mm) + tcol * mm
+            # Sleek mini progress bar under each team score
+            bar_w = min(slot_w * 0.72, 120.0)
+            bx0 = cx - bar_w * 0.5
+            by = y + th + 10
+            self.draw_rect(bx0, by, bx0 + bar_w, by + 4, (32, 40, 62), filled=True, glow_boost=0.0)
+            fill_w = max(4.0, bar_w * (max(0.0, float(val)) / max_val))
+            self.draw_rect(bx0, by, bx0 + fill_w, by + 4, c_rgb, filled=True, glow_boost=0.75)
+
+    def draw_winner_banner(self, text: str, color_rgb, y: int | None = None, progress: float = 1.0) -> None:
+        """Draws a dramatic glowing finale banner (e.g., 'PINK WINS!') with smooth pop-in."""
+        p = max(0.0, min(1.0, float(progress)))
+        if p <= 0.01 or not text:
+            return
+        cy = int(self.h * 0.48) if y is None else int(y)
+        c_rgb = hex_to_rgb(color_rgb)
+        # Subtle dark cinema band behind winner text so it pops dramatically over balls
+        half_h = int(66 * min(1.0, p * 1.4))
+        y0, y1 = max(0, cy - half_h), min(self.h, cy + half_h)
+        if y1 > y0:
+            self.base[y0:y1] = self.base[y0:y1] * (1.0 - 0.72 * p)
+            self.glow[y0:y1] = self.glow[y0:y1] * (1.0 - 0.85 * p)
+            self.draw_line((48, y0), (self.w - 48, y0), c_rgb, thickness=2, glow_boost=0.9 * p)
+            self.draw_line((48, y1 - 1), (self.w - 48, y1 - 1), c_rgb, thickness=2, glow_boost=0.9 * p)
+        self.draw_heading(str(text), subtitle="", y=cy - 34, style="neon", accent_rgb=c_rgb, size=int(58 * (0.85 + 0.15 * p)))
+
     def finalize(self, bloom_strength: float = 0.85, bloom_radius: int = 21) -> np.ndarray:
         """Applies fast 2-scale additive Gaussian bloom and converts BGR float32 -> RGB uint8."""
         out = self.base
@@ -477,6 +684,390 @@ class StudioFrame:
 
 
 _FONT_CACHE: dict[int, ImageFont.FreeTypeFont] = {}
+_HEADING_CACHE: dict[tuple, tuple] = {}
+
+
+# ==============================================================================
+# ZERO-OVERLAP 2D RIGID-BODY PHYSICS ENGINE (`PhysicsWorld2D`)
+# General-purpose flat 2D physics for races, mazes, plinko, escape rings, funnels,
+# multiplying balls, pinball arenas, and column stacking — ZERO hardcoded games!
+# ==============================================================================
+
+class PhysicsWorld2D:
+    """
+    Rock-solid sub-stepped 2D physics engine with exact non-overlapping ball-ball collisions,
+    ball-peg impacts, ball-segment walls/mazes/funnels/dividers, and rotating slotted rings.
+    Pre-simulate all frames in `init_state(...)`, capture lightweight `world.snapshot()`,
+    and render each frame cleanly via `world.draw_snapshot(frame, snap)`!
+    """
+
+    def __init__(
+        self,
+        width: float = 720.0,
+        height: float = 1280.0,
+        gravity: float = 920.0,
+        restitution: float = 0.82,
+        damping: float = 0.9992,
+        substeps: int = 4,
+        max_speed: float = 1500.0,
+    ):
+        self.width = float(width)
+        self.height = float(height)
+        self.gravity = float(gravity)
+        self.restitution = float(restitution)
+        self.damping = float(damping)
+        self.substeps = max(1, min(12, int(substeps)))
+        self.max_speed = float(max_speed)
+        self.balls: list[dict] = []
+        self.pegs: list[dict] = []
+        self.segments: list[dict] = []
+        self.rings: list[dict] = []
+
+    def add_ball(
+        self,
+        x: float,
+        y: float,
+        vx: float = 0.0,
+        vy: float = 0.0,
+        radius: float = 13.0,
+        color=(56, 189, 248),
+        team: str = "",
+        trail_len: int = 12,
+        restitution: float | None = None,
+    ) -> dict:
+        b = {
+            "x": float(x),
+            "y": float(y),
+            "vx": float(vx),
+            "vy": float(vy),
+            "r": max(3.0, float(radius)),
+            "color": hex_to_rgb(color),
+            "team": str(team or ""),
+            "trail": [(float(x), float(y))],
+            "trail_len": max(0, int(trail_len)),
+            "restitution": self.restitution if restitution is None else float(restitution),
+            "escaped_rings": set(),
+            "active": True,
+        }
+        self.balls.append(b)
+        return b
+
+    def add_peg(
+        self,
+        x: float,
+        y: float,
+        radius: float = 7.0,
+        color=(135, 155, 200),
+        flash_color=None,
+        restitution: float | None = None,
+    ) -> dict:
+        p = {
+            "x": float(x),
+            "y": float(y),
+            "r": max(2.0, float(radius)),
+            "color": hex_to_rgb(color),
+            "flash_color": hex_to_rgb(flash_color) if flash_color else (255, 255, 255),
+            "flash": 0.0,
+            "restitution": self.restitution if restitution is None else float(restitution),
+        }
+        self.pegs.append(p)
+        return p
+
+    def add_segment(
+        self,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        thickness: float = 4.0,
+        color=(80, 130, 210),
+        restitution: float | None = None,
+        flash_color=None,
+    ) -> dict:
+        s = {
+            "x1": float(x1),
+            "y1": float(y1),
+            "x2": float(x2),
+            "y2": float(y2),
+            "thickness": max(1.0, float(thickness)),
+            "half_t": max(1.0, float(thickness) * 0.5),
+            "color": hex_to_rgb(color),
+            "flash_color": hex_to_rgb(flash_color) if flash_color else (220, 245, 255),
+            "flash": 0.0,
+            "restitution": self.restitution if restitution is None else float(restitution),
+        }
+        self.segments.append(s)
+        return s
+
+    def add_ring(
+        self,
+        cx: float,
+        cy: float,
+        radius: float,
+        gap_angle_deg: float = 0.0,
+        gap_size_deg: float = 48.0,
+        angular_vel_deg: float = 55.0,
+        color=(56, 189, 248),
+        thickness: float = 4.0,
+        restitution: float = 0.98,
+    ) -> dict:
+        r = {
+            "cx": float(cx),
+            "cy": float(cy),
+            "r": max(10.0, float(radius)),
+            "gap_angle": float(gap_angle_deg),
+            "gap_size": max(0.0, min(350.0, float(gap_size_deg))),
+            "omega": float(angular_vel_deg),
+            "color": hex_to_rgb(color),
+            "thickness": max(2.0, float(thickness)),
+            "restitution": float(restitution),
+            "flash": 0.0,
+            "alive": True,
+        }
+        self.rings.append(r)
+        return r
+
+    def step(
+        self,
+        dt: float,
+        ball_collisions: bool = True,
+        bounds: tuple[float, float, float, float] | None = None,
+    ) -> list[dict]:
+        """Advances simulation by `dt` seconds with sub-stepping; returns list of collision events."""
+        events: list[dict] = []
+        sub_dt = float(dt) / float(self.substeps)
+        bx0, by0, bx1, by1 = bounds if bounds is not None else (14.0, 14.0, self.width - 14.0, self.height - 14.0)
+
+        # Decay visual impact flashes once per frame
+        for p in self.pegs:
+            if p["flash"] > 0.0:
+                p["flash"] = max(0.0, p["flash"] - dt * 5.5)
+        for s in self.segments:
+            if s["flash"] > 0.0:
+                s["flash"] = max(0.0, s["flash"] - dt * 5.0)
+        for rg in self.rings:
+            if rg["flash"] > 0.0:
+                rg["flash"] = max(0.0, rg["flash"] - dt * 5.0)
+
+        for _ in range(self.substeps):
+            # Rotate rings
+            for rg in self.rings:
+                if rg["alive"]:
+                    rg["gap_angle"] = (rg["gap_angle"] + rg["omega"] * sub_dt) % 360.0
+
+            # Integrate balls
+            for b in self.balls:
+                if not b["active"]:
+                    continue
+                b["vy"] += self.gravity * sub_dt
+                b["vx"] *= self.damping
+                b["vy"] *= self.damping
+                spd2 = b["vx"] * b["vx"] + b["vy"] * b["vy"]
+                if spd2 > self.max_speed * self.max_speed:
+                    sc = self.max_speed / math.sqrt(spd2)
+                    b["vx"] *= sc
+                    b["vy"] *= sc
+                b["x"] += b["vx"] * sub_dt
+                b["y"] += b["vy"] * sub_dt
+
+            # Ball vs Peg collisions
+            for bi, b in enumerate(self.balls):
+                if not b["active"]:
+                    continue
+                bx, by, br = b["x"], b["y"], b["r"]
+                for pi, p in enumerate(self.pegs):
+                    dx = bx - p["x"]
+                    dy = by - p["y"]
+                    min_d = br + p["r"]
+                    d2 = dx * dx + dy * dy
+                    if 1e-6 < d2 < min_d * min_d:
+                        d = math.sqrt(d2)
+                        nx, ny = dx / d, dy / d
+                        overlap = min_d - d
+                        bx += nx * overlap
+                        by += ny * overlap
+                        vn = b["vx"] * nx + b["vy"] * ny
+                        if vn < 0.0:
+                            e = min(b["restitution"], p["restitution"])
+                            b["vx"] -= (1.0 + e) * vn * nx
+                            b["vy"] -= (1.0 + e) * vn * ny
+                            p["flash"] = 1.0
+                            p["flash_color"] = b["color"]
+                            if -vn > 35.0:
+                                events.append({"kind": "peg", "x": p["x"], "y": p["y"], "speed": -vn, "ball_idx": bi, "other_idx": pi, "color": b["color"]})
+                b["x"], b["y"] = bx, by
+
+            # Ball vs Segment (maze walls, ramps, funnels, column dividers)
+            for bi, b in enumerate(self.balls):
+                if not b["active"]:
+                    continue
+                bx, by, br = b["x"], b["y"], b["r"]
+                for si, s in enumerate(self.segments):
+                    sx, sy = s["x2"] - s["x1"], s["y2"] - s["y1"]
+                    seg_len2 = sx * sx + sy * sy
+                    if seg_len2 < 1e-6:
+                        continue
+                    t = max(0.0, min(1.0, ((bx - s["x1"]) * sx + (by - s["y1"]) * sy) / seg_len2))
+                    cx = s["x1"] + t * sx
+                    cy = s["y1"] + t * sy
+                    dx, dy = bx - cx, by - cy
+                    min_d = br + s["half_t"]
+                    d2 = dx * dx + dy * dy
+                    if 1e-6 < d2 < min_d * min_d:
+                        d = math.sqrt(d2)
+                        nx, ny = dx / d, dy / d
+                        overlap = min_d - d
+                        bx += nx * overlap
+                        by += ny * overlap
+                        vn = b["vx"] * nx + b["vy"] * ny
+                        if vn < 0.0:
+                            e = min(b["restitution"], s["restitution"])
+                            b["vx"] -= (1.0 + e) * vn * nx
+                            b["vy"] -= (1.0 + e) * vn * ny
+                            if -vn > 45.0:
+                                s["flash"] = 1.0
+                                events.append({"kind": "segment", "x": cx, "y": cy, "speed": -vn, "ball_idx": bi, "other_idx": si, "color": b["color"]})
+                b["x"], b["y"] = bx, by
+
+            # Ball vs Rotating Slotted Rings
+            for bi, b in enumerate(self.balls):
+                if not b["active"]:
+                    continue
+                for ri, rg in enumerate(self.rings):
+                    if not rg["alive"] or ri in b["escaped_rings"]:
+                        continue
+                    dx = b["x"] - rg["cx"]
+                    dy = b["y"] - rg["cy"]
+                    dist = math.hypot(dx, dy)
+                    if dist < 1e-4:
+                        continue
+                    ang = (math.degrees(math.atan2(dy, dx)) + 360.0) % 360.0
+                    gap_diff = abs(((ang - rg["gap_angle"] + 180.0) % 360.0) - 180.0)
+                    in_gap = gap_diff <= (rg["gap_size"] * 0.5)
+                    inner_lim = rg["r"] - rg["thickness"] * 0.5 - b["r"]
+                    outer_lim = rg["r"] + rg["thickness"] * 0.5 + b["r"]
+                    if inner_lim <= dist <= outer_lim:
+                        if in_gap:
+                            if dist > rg["r"] + b["r"] * 0.35:
+                                b["escaped_rings"].add(ri)
+                                events.append({"kind": "ring_escape", "x": b["x"], "y": b["y"], "speed": math.hypot(b["vx"], b["vy"]), "ball_idx": bi, "other_idx": ri, "color": rg["color"]})
+                        else:
+                            nx, ny = dx / dist, dy / dist
+                            b["x"] = rg["cx"] + nx * inner_lim
+                            b["y"] = rg["cy"] + ny * inner_lim
+                            vn = b["vx"] * nx + b["vy"] * ny
+                            if vn > 0.0:
+                                e = rg["restitution"]
+                                b["vx"] -= (1.0 + e) * vn * nx
+                                b["vy"] -= (1.0 + e) * vn * ny
+                                rg["flash"] = 1.0
+                                if vn > 30.0:
+                                    events.append({"kind": "ring", "x": b["x"], "y": b["y"], "speed": vn, "ball_idx": bi, "other_idx": ri, "color": rg["color"]})
+
+            # Ball vs Ball non-overlapping elastic collisions (2 separation passes -> ZERO overlap!)
+            if ball_collisions and len(self.balls) > 1:
+                n_b = len(self.balls)
+                for p_iter in range(2):
+                    for i in range(n_b):
+                        bi = self.balls[i]
+                        if not bi["active"]:
+                            continue
+                        xi, yi, ri = bi["x"], bi["y"], bi["r"]
+                        for j in range(i + 1, n_b):
+                            bj = self.balls[j]
+                            if not bj["active"]:
+                                continue
+                            dx = bj["x"] - xi
+                            dy = bj["y"] - yi
+                            min_d = ri + bj["r"]
+                            d2 = dx * dx + dy * dy
+                            if d2 < min_d * min_d:
+                                if d2 < 1e-6:
+                                    nx, ny, d = 1.0, 0.0, 0.01
+                                else:
+                                    d = math.sqrt(d2)
+                                    nx, ny = dx / d, dy / d
+                                overlap = (min_d - d) * 0.505
+                                xi -= nx * overlap
+                                yi -= ny * overlap
+                                bj["x"] += nx * overlap
+                                bj["y"] += ny * overlap
+                                if p_iter == 0:
+                                    rvx = bj["vx"] - bi["vx"]
+                                    rvy = bj["vy"] - bi["vy"]
+                                    vn = rvx * nx + rvy * ny
+                                    if vn < 0.0:
+                                        e = min(bi["restitution"], bj["restitution"]) * 0.85
+                                        imp = -(1.0 + e) * vn * 0.5
+                                        bi["vx"] -= imp * nx
+                                        bi["vy"] -= imp * ny
+                                        bj["vx"] += imp * nx
+                                        bj["vy"] += imp * ny
+                                        if -vn > 80.0:
+                                            events.append({"kind": "ball", "x": (xi + bj["x"]) * 0.5, "y": (yi + bj["y"]) * 0.5, "speed": -vn, "ball_idx": i, "other_idx": j, "color": bi["color"]})
+                        bi["x"], bi["y"] = xi, yi
+
+            # Stage bounds
+            for bi, b in enumerate(self.balls):
+                if not b["active"]:
+                    continue
+                r = b["r"]
+                if b["x"] - r < bx0:
+                    b["x"] = bx0 + r
+                    if b["vx"] < 0:
+                        b["vx"] = -b["vx"] * b["restitution"]
+                elif b["x"] + r > bx1:
+                    b["x"] = bx1 - r
+                    if b["vx"] > 0:
+                        b["vx"] = -b["vx"] * b["restitution"]
+                if b["y"] - r < by0:
+                    b["y"] = by0 + r
+                    if b["vy"] < 0:
+                        b["vy"] = -b["vy"] * b["restitution"]
+                elif b["y"] + r > by1:
+                    b["y"] = by1 - r
+                    if b["vy"] > 0:
+                        spd = b["vy"]
+                        b["vy"] = -b["vy"] * b["restitution"] * 0.72
+                        b["vx"] *= 0.94
+                        if spd > 70.0:
+                            events.append({"kind": "wall", "x": b["x"], "y": by1, "speed": spd, "ball_idx": bi, "other_idx": -1, "color": b["color"]})
+
+        # Append trail positions once per frame
+        for b in self.balls:
+            if b["active"] and b["trail_len"] > 0:
+                b["trail"].append((b["x"], b["y"]))
+                if len(b["trail"]) > b["trail_len"]:
+                    b["trail"] = b["trail"][-b["trail_len"] :]
+
+        return events
+
+    def snapshot(self) -> dict:
+        """Captures a lightweight render snapshot of all balls, flashing pegs, segments & rings."""
+        return {
+            "balls": [(b["x"], b["y"], b["r"], b["color"], list(b["trail"])) for b in self.balls if b["active"]],
+            "pegs": [(p["x"], p["y"], p["r"], p["color"], p["flash"], p["flash_color"]) for p in self.pegs],
+            "segments": [(s["x1"], s["y1"], s["x2"], s["y2"], s["thickness"], s["color"], s["flash"], s["flash_color"]) for s in self.segments],
+            "rings": [(rg["cx"], rg["cy"], rg["r"], rg["gap_angle"], rg["gap_size"], rg["color"], rg["thickness"], rg["flash"]) for rg in self.rings if rg["alive"]],
+        }
+
+    @staticmethod
+    def draw_snapshot(frame: StudioFrame, snap: dict, orb_glow: float = 0.95, trail_alpha: float = 0.52) -> None:
+        """Renders a snapshot onto a StudioFrame with glowing walls, flashing pegs, rings, trails & orbs."""
+        for x1, y1, x2, y2, th, col, fl, fcol in snap.get("segments", ()):
+            c = lerp_color(col, fcol, fl * 0.85) if fl > 0.02 else col
+            frame.draw_line((x1, y1), (x2, y2), c, thickness=max(2, int(round(th))), glow_boost=0.45 + fl * 0.8)
+        for cx, cy, r, ga, gs, col, th, fl in snap.get("rings", ()):
+            c = lerp_color(col, (255, 255, 255), fl * 0.65) if fl > 0.02 else col
+            start_d = ga + gs * 0.5
+            end_d = ga + 360.0 - gs * 0.5
+            frame.draw_ring(cx, cy, r, c, thickness=max(2, int(round(th))), glow_boost=0.75 + fl * 0.65, start_deg=start_d, end_deg=end_d)
+        for x, y, r, col, fl, fcol in snap.get("pegs", ()):
+            frame.draw_peg(x, y, r, base_rgb=col, flash=fl, flash_rgb=fcol)
+        for x, y, r, col, trail in snap.get("balls", ()):
+            if len(trail) >= 2 and trail_alpha > 0.01:
+                frame.draw_trail(trail[:-1], radius=r * 0.88, color_rgb=col, max_alpha=trail_alpha, glow_boost=0.40, shrink=0.52)
+            frame.draw_orb(x, y, radius=r, color_rgb=col, alpha=1.0, glow_boost=orb_glow, hot_core=0.55)
 
 
 def _load_bold_font(size: int):
