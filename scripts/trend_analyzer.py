@@ -410,7 +410,14 @@ def call_gemini(prompt, max_attempts, timeout, use_search):
     # attempt order: best model on each key first, then the lite model on each key
     order = [(k, n, m) for idx in range(max(len(p[2]) for p in plan)) for (k, n, ms) in plan for m in ms[idx:idx + 1]]
     last = "no attempt made"
-    for k, n, m in order[:max_attempts]:
+    dead_models = set()
+    tried = 0
+    for k, n, m in order:
+        if m in dead_models:
+            continue
+        if tried >= max_attempts:
+            break
+        tried += 1
         body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0.8, "maxOutputTokens": 16384}}
         if use_search:
@@ -436,11 +443,17 @@ def call_gemini(prompt, max_attempts, timeout, use_search):
             last = f"{m} key#{n}: unusable output"
         else:
             last = f"{m} key#{n}: HTTP {r.status_code}"
+            if r.status_code in (404, 503):
+                # Model unavailable or overloaded -> immediately skip this model and fail over to next healthy model!
+                dead_models.add(m)
+                log(f"[Gemini] {last} (skipping overloaded/unavailable model {m})")
+                time.sleep(1.5)
+                continue
             if r.status_code == 429:
                 m2 = re.search(r'"retryDelay":\s*"([\d\.]+)s"', r.text)
-                time.sleep(min(float(m2.group(1)), 20) if m2 else 5)
+                time.sleep(min(float(m2.group(1)), 15) if m2 else 4)
         log(f"[Gemini] {last}")
-    raise RuntimeError(f"Gemini failed after {min(max_attempts, len(order))} attempt(s); last: {last}")
+    raise RuntimeError(f"Gemini failed after {tried} attempt(s); last: {last}")
 
 
 def _concept_tokens(text):
@@ -573,7 +586,7 @@ Return ONLY one valid JSON object with this schema:
 "trend_reference":"which signal inspired this"}}]}}
 """
     try:
-        analysis = call_gemini(prompt, int(env("GEMINI_MAX_ATTEMPTS", "4") or 4), 180, env("TREND_USE_SEARCH") == "1")
+        analysis = call_gemini(prompt, int(env("GEMINI_MAX_ATTEMPTS", "6") or 6), 180, env("TREND_USE_SEARCH") == "1")
     except Exception as e:
         log(f"[TrendAnalyzer] FAILED: {e}")
         log("[TrendAnalyzer] Signals saved in trend_analysis_output.json (status=signals_only).")
