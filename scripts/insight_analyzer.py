@@ -1252,7 +1252,7 @@ Return ONLY valid JSON matching this exact schema:
   "executive_diagnosis": "3-4 blunt, high-signal sentences citing exact numbers explaining what is growing, what is stalling, and the #1 viral lever right now",
   "cross_platform_gap": "Specific comparison using exact numbers between YouTube and Instagram",
   "timing_conclusions": "Exact IST posting window analysis: which IST windows got highest views/engagement vs lowest, and whether to shift or test new windows",
-  "recommended_publish_slots_ist": ["05:30", "17:30"],
+  "recommended_publish_slots_ist": ["HH:MM strings derived strictly from the IST timing performance data above (empty [] if insufficient data)"],
   "recommended_daily_posts": 2,
   "per_video_autopsies": [
     {{
@@ -1277,8 +1277,8 @@ Return ONLY valid JSON matching this exact schema:
         return {
             "executive_diagnosis": f"Raw metrics collected successfully; automated Gemini synthesis skipped ({str(e)[:120]}).",
             "timing_conclusions": "See deterministic_matrices.yt_ist_timing and ig_ist_timing.",
-            "recommended_publish_slots_ist": ["05:30", "17:30"],
-            "recommended_daily_posts": 2,
+            "recommended_publish_slots_ist": [],
+            "recommended_daily_posts": None,
             "winning_formulas": [],
             "kill_list": [],
             "creative_experiments": [],

@@ -533,6 +533,8 @@ def main():
     ))
     learn = (((brain.get("latest_insights") or {}).get(a.channel_pair) or {}).get("strategic_analysis")) or {}
     strategy_pair = ((brain.get("strategy_state") or {}).get(a.channel_pair)) or {}
+    self_rules = brain.get("self_rules") or []
+    active_exps = [e for e in (brain.get("experiments") or []) if isinstance(e, dict) and e.get("status") == "active"]
 
     prompt = f"""You are a viral short-form content strategist and technical blueprint writer for Pravaah.
 DATE (UTC): {datetime.now(timezone.utc):%Y-%m-%d}
@@ -540,8 +542,10 @@ CHANNEL PAIR: {a.channel_pair}
 NICHE: {a.niche}
 INSTRUCTIONS: {a.instructions}
 
+BRAIN'S SELF-LEARNED VIRAL RULES (strictly obey): {json.dumps(self_rules, ensure_ascii=False)[:1400]}
+BRAIN'S ACTIVE EXPERIMENTS TO TEST: {json.dumps(active_exps, ensure_ascii=False)[:1000]}
 OUR CHANNEL'S INSIGHT FINDINGS (apply strictly): {json.dumps(learn, ensure_ascii=False)[:2500]}
-ACTIVE STRATEGY (winners, kill list, active experiments): {json.dumps(strategy_pair, ensure_ascii=False)[:1800]}
+ACTIVE STRATEGY (winners, kill list): {json.dumps(strategy_pair, ensure_ascii=False)[:1600]}
 VIRAL YOUTUBE SHORTS (by views/hour): {json.dumps(yt[:12], ensure_ascii=False)[:3200]}
 INSTAGRAM REELS SIGNALS: {json.dumps(ig[:10], ensure_ascii=False)[:2000] if ig else "unavailable this run - rely on your knowledge of current Reels trends in this niche"}
 SEARCH AUTOCOMPLETE (what people search now): {json.dumps(auto, ensure_ascii=False)[:900]}
