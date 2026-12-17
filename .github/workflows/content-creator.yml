@@ -46,7 +46,7 @@ jobs:
           ffmpeg -version | head -n 1
 
       - name: Install Python dependencies
-        run: pip install --quiet --upgrade pip && pip install --quiet numpy scipy pillow requests cryptography
+        run: pip install --quiet --upgrade pip && pip install --quiet numpy scipy pillow opencv-python-headless requests cryptography
 
       - name: Preflight environment check
         env:

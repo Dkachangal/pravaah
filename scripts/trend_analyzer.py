@@ -494,9 +494,9 @@ def _post_callback(worker, secret, payload):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--channel-pair", default=env("INPUT_CHANNEL_PAIR") or "pair1")
-    ap.add_argument("--niche", default=env("INPUT_NICHE") or "oddly satisfying physics and musical loop animations")
+    ap.add_argument("--niche", default=env("INPUT_NICHE") or "oddly satisfying 60fps luminous 2D physics, harmonic patterns and musical ASMR animations")
     ap.add_argument("--instructions", default=env("INPUT_INSTRUCTIONS") or
-                    "Find top viral short-form patterns right now and generate self-contained 15-18s 720p loop blueprints.")
+                    "Find top viral satisfying physics/pattern trends right now and design original 16-20s 720x1280 60fps luminous 2D physics & musical kinetic blueprints.")
     ap.add_argument("--count", type=int, default=int(env("INPUT_COUNT", "3") or 3))
     a = ap.parse_args()
     count = max(1, min(6, a.count))
@@ -554,23 +554,32 @@ BRAIN CONTEXT: {str(brain.get("consciousness", ""))[:1000]}
 ALL PAST CONCEPTS (ZERO SIMILARITY ALLOWED — NEVER REPEAT ANY MECHANISM, MATERIAL, OR VISUAL MOTIF):
 {json.dumps(recent_titles, ensure_ascii=False)}
 
-STRICT UNIQUENESS & VIRAL CRAFT RULES:
-1. Every single blueprint MUST use a COMPLETELY DIFFERENT physical mechanism, material/aesthetic, color palette, camera geometry, and sound family from ALL past concepts AND from the other blueprints in this batch.
-2. Ban generic repetition: do NOT recycle "gyroscope", "porcelain rocker", "hexagonal cascade", "concentric rings", or any concept already listed above. Invent wild, hyper-visual, mathematically crisp kinetic illusions (e.g., domino spiral waterfalls, magnetic ferrofluid spikes, origami tessellation folding, pendulum sand-drawing harmonograph, billiard chaos-to-order convergence, clockwork escapement marble elevator, acoustic Chladni cymatics plate, domino chain kaleidoscope, laser mirror labyrinth, kinetic gear-tooth guillotine, etc.).
-3. Scroll-stop 0.0-1.5s hook: frame 0 must already show dramatic motion & high contrast. Include an intriguing 2-5 word on_screen_hook and a debate/share-trigger caption.
-4. Another AI will write vectorized Python/NumPy/Pillow render + stereo DSP audio code straight from each blueprint (must render in <35ms/frame on CPU), so make visual_spec and audio_spec mathematically exact, clean, and achievable with geometric primitives & NumPy fields, with climax at u=0.5 and exact seamless closure at u=1.0.
+PAIR 1 VISUAL & AUDIO SIGNATURE (STUDIO 60 FPS LUMINOUS 2D PHYSICS & HARMONIC PATTERNS):
+- Visual Craft: Deep dark obsidian/midnight studio canvas, razor-sharp anti-aliased glowing 2D geometric elements (radiant orbs with hot white specular cores, arcs, rings, beams, pegs, waves, trails, bars, lattices), silky fading comet/ghost trails, reactive impact flashes & ripples, and lush additive neon bloom at **60 FPS**.
+- Audio Craft: Addictive, crisp **musical scale ASMR audio** (marimba, crystal, kalimba, glass, harp, piano, bell, thock, sub — stereo panned to X position with soft studio reverb) where EVERY physical bounce, collision, peg hit, ring crossing, or harmonic turning point plays a musical note in a coherent scale (pentatonic, major, lydian, minor pentatonic, hirajoshi, dorian).
+- Clean Full-Bleed Composition: ZERO ugly static text banners, ZERO hook pill boxes, ZERO watermarks! Only specify an optional sleek minimalist live simulation counter (`dynamic_counter_label`, e.g. `"BALLS"`, `"BOUNCES"`, `"ESCAPED"`) when the physics mechanic genuinely grows or counts dynamically; otherwise set `dynamic_counter_label` to `""` for pure hypnotic visuals.
+
+STRICT UNIQUENESS & VIRAL CRAFT RULES (ZERO HARDCODING — INFINITE VARIETY):
+1. Every single blueprint MUST invent a COMPLETELY ORIGINAL physical/mathematical mechanic, color palette, motion geometry, and musical timbre — ZERO similarity to ALL PAST CONCEPTS AND to the other blueprints in this batch.
+2. Think broadly across the entire universe of hypnotic 60fps 2D physics & mathematical pattern art — NEVER get stuck repeating the same 2-3 ideas! Explore wildly diverse mechanisms such as:
+   - Harmonic phase-sync waves, polyrhythmic orbital chimes, rotating chord-striking polygons, Lissajous luminous string harps, phase-locking spiral lattices, double-pendulum ink trails;
+   - Gravity & collision cascades: multi-stage pinball/plinko color sorters, multiplying balls escaping rotating slotted rings, shrinking/growing arena bounce accelerators, magnetic orbital slingshots, Newton's cradle wave transfers, funnel-to-chamber packing simulations;
+   - Optical & geometric kinetics: laser beam mirror-polygon reflection labyrinths, domino spiral light-chains, acoustic Chladni dot convergence, Spirograph neon-thread weavers, bouncing musical chord triangles, gravity-well particle dances, interlocking gear-chime clocks, recursive fractal pulse blooms.
+   (These are ONLY creative sparks — invent fresh twists and completely new mechanics every single run!)
+3. Scroll-stop 0.0-1.0s hook: Frame 0 MUST already have bright luminous elements in motion (NEVER start empty or dark). Design an unmistakable escalation or Zeigarnik payoff (e.g., chaos-to-perfect-alignment, exponential ball multiplication, bin-filling climax, or seamless hypnotic phase reunion).
+4. EXACT 60 FPS RENDERABILITY: Another AI will code each blueprint directly using Python + NumPy + OpenCV (`cv2`) + our `render_fx` 60fps neon bloom & musical DSP toolkit (pre-simulating stateful 2D physics or exact harmonic equations in <25ms/frame). NEVER write unrenderable fake-3D CGI buzzwords (no "raymarched SSS porcelain", no "photorealistic fluid shaders"). Specify crystal-clear 2D geometry, exact collision/harmonic rules, vibrant glowing hex palette, trail/flash behavior, and musical scale + trigger rule!
 
 Return ONLY one valid JSON object with this schema:
 {{"channel_pair":"{a.channel_pair}","niche":"{a.niche}",
-"trend_summary":"3-4 sentences on what is trending now and what we are testing",
-"winning_patterns":{{"hooks":[""],"visual_mechanics":[""],"audio_triggers":[""],"optimal_duration_sec":16}},
-"content_prompts":[{{"prompt_id":"unique-kebab-case-id","concept_title":"","production_mode":"procedural_loop","duration_sec":16,
-"resolution":"720x1280","on_screen_hook":"2-5 WORDS","bottom_tag":"@loop.smooth",
-"visual_spec":{{"scene_concept":"","physics_and_math_model":"","lighting_and_shaders":"","camera_choreography":"",
-"background_style":"","color_palette":["#hex","#hex","#hex","#hex","#hex"],"loop_closure":""}},
-"audio_spec":{{"style":"","scale_or_bpm":"","sync_rule":""}},
-"caption":"engaging caption with a comment or DM-share trigger (no #Shorts)","hashtags":["#a","#b","#c","#d","#e","#f"],
-"trend_reference":"which signal inspired this"}}]}}
+"trend_summary":"3-4 sentences on what satisfying physics/pattern concepts are trending now and what we are testing",
+"winning_patterns":{{"hooks":[""],"visual_mechanics":[""],"audio_triggers":[""],"optimal_duration_sec":18}},
+"content_prompts":[{{"prompt_id":"unique-kebab-case-id","concept_title":"","production_mode":"luminous_2d_physics_60fps","duration_sec":18,
+"fps":60,"resolution":"720x1280","dynamic_counter_label":"",
+"visual_spec":{{"scene_concept":"","physics_and_math_model":"","glow_and_trail_design":"","climax_and_payoff":"",
+"background_style":"deep obsidian midnight gradient","color_palette":["#hex","#hex","#hex","#hex","#hex"],"loop_or_ending":""}},
+"audio_spec":{{"timbre":"marimba|crystal|kalimba|glass|harp|piano|bell|thock","scale":"pentatonic|minor_pentatonic|major|lydian|dorian|hirajoshi","sync_rule":""}},
+"caption":"engaging short caption with a curiosity or DM-share trigger (no #Shorts)","hashtags":["#a","#b","#c","#d","#e","#f"],
+"trend_reference":"which signal or pattern inspired this"}}]}}
 """
     try:
         analysis = call_gemini(prompt, max_retries_per_model=2, timeout=180, use_search=env("TREND_USE_SEARCH") == "1")

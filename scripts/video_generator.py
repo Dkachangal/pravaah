@@ -47,7 +47,7 @@ except ModuleNotFoundError:
 
 WIDTH = 720
 HEIGHT = 1280
-FPS = 30
+FPS = 60
 SAMPLE_RATE = 44100
 
 
@@ -59,75 +59,11 @@ def clamp_int(x, lo, hi):
     return max(int(lo), min(int(hi), v))
 
 
-def load_font(size):
-    candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "C:/Windows/Fonts/arialbd.ttf",
-    ]
-    for path in candidates:
-        if os.path.exists(path):
-            try:
-                return ImageFont.truetype(path, clamp_int(size, 12, 96))
-            except Exception:
-                pass
-    return ImageFont.load_default()
-
-
-def apply_hook_overlays_to_array(rgb_arr, hook_text, bottom_tag, is_dark=True):
-    """Applies crisp, anti-aliased hook pill & subtle bottom tag onto any (H, W, 3) uint8 frame."""
-    hook = re.sub(r"\s+", " ", str(hook_text or "")).strip().upper()[:32]
-    tag = re.sub(r"\s+", " ", str(bottom_tag or "")).strip()[:30]
-    if not hook and not tag:
-        return rgb_arr
-
-    img = Image.fromarray(rgb_arr, mode="RGB")
-    draw = ImageDraw.Draw(img, "RGBA")
-    fg = (255, 255, 255, 250) if is_dark else (22, 20, 34, 250)
-    pill_bg = (8, 10, 18, 145) if is_dark else (255, 255, 255, 185)
-    border_col = (255, 255, 255, 45) if is_dark else (22, 20, 34, 35)
-    sub_fg = (220, 230, 245, 215) if is_dark else (52, 48, 72, 220)
-
-    if hook:
-        font_top = load_font(40)
-        bbox = draw.textbbox((0, 0), hook, font=font_top)
-        tw = max(1, bbox[2] - bbox[0])
-        th = max(1, bbox[3] - bbox[1])
-        x = max(20, (WIDTH - tw) // 2)
-        y = 148
-        draw.rounded_rectangle(
-            [x - 24, y - 11, x + tw + 24, y + th + 15],
-            radius=18,
-            fill=pill_bg,
-            outline=border_col,
-            width=2,
-        )
-        draw.text((x, y), hook, font=font_top, fill=fg)
-
-    if tag:
-        font_bot = load_font(24)
-        bbox = draw.textbbox((0, 0), tag, font=font_bot)
-        tw = max(1, bbox[2] - bbox[0])
-        th = max(1, bbox[3] - bbox[1])
-        x = max(20, (WIDTH - tw) // 2)
-        y = 1095
-        draw.rounded_rectangle(
-            [x - 18, y - 8, x + tw + 18, y + th + 10],
-            radius=14,
-            fill=pill_bg,
-            outline=border_col,
-            width=1,
-        )
-        draw.text((x, y), tag, font=font_bot, fill=sub_fg)
-
-    return np.asarray(img, dtype=np.uint8)
-
-
 # ==============================================================================
 # RUNTIME CODE SAFETY AUDIT, PREFLIGHT VERIFICATION & SELF-HEALING GENERATOR
 # ==============================================================================
 FORBIDDEN_CALLS = {"system", "popen", "exec", "eval", "compile", "__import__", "rmtree", "remove", "unlink"}
-FORBIDDEN_IMPORTS = {"subprocess", "shutil", "socket", "urllib", "requests", "http", "ftplib", "ctypes"}
+FORBIDDEN_IMPORTS = {"subprocess", "shutil", "socket", "urllib", "requests", "http", "ftplib", "ctypes", "os", "pathlib"}
 
 
 class SecurityError(RuntimeError):
@@ -163,6 +99,9 @@ def _strip_code_fences(src):
 
 def load_and_verify_scene_module(code_str, module_path, duration_sec):
     audit_generated_code(code_str)
+    scripts_dir = os.path.dirname(os.path.abspath(__file__))
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
     with open(module_path, "w", encoding="utf-8") as f:
         f.write(code_str)
 
@@ -179,7 +118,7 @@ def load_and_verify_scene_module(code_str, module_path, duration_sec):
     if not isinstance(state, dict):
         raise TypeError("`init_state` must return a dict")
 
-    # Preflight 2: test frames at u=0.0, u=0.25, u=0.5, u=0.75, u=0.999 (motion + loop QA)
+    # Preflight 2: test frames at u=0.0, u=0.25, u=0.5, u=0.75, u=0.999 (motion + brightness + speed QA)
     t0 = time.perf_counter()
     f0 = mod.render_frame(0.0, 0.0, WIDTH, HEIGHT, state)
     f_q1 = mod.render_frame(0.25, duration_sec * 0.25, WIDTH, HEIGHT, state)
@@ -195,8 +134,12 @@ def load_and_verify_scene_module(code_str, module_path, duration_sec):
             raise ValueError(f"`render_frame` at {label} returned shape {arr.shape}, expected ({HEIGHT}, {WIDTH}, 3)")
         if arr.dtype != np.uint8:
             raise TypeError(f"`render_frame` at {label} returned dtype {arr.dtype}, expected uint8")
-        if float(np.std(arr)) < 5.0:
-            raise ValueError(f"`render_frame` at {label} is too flat/blank (std={np.std(arr):.2f}; need rich contrast)")
+        if float(np.std(arr)) < 6.0:
+            raise ValueError(f"`render_frame` at {label} is too flat/blank (std={np.std(arr):.2f}; need rich luminous contrast)")
+
+    peak_luma = max(float(np.max(f0)), float(np.max(f_mid)), float(np.max(f_q3)))
+    if peak_luma < 120.0:
+        raise ValueError(f"Rendered scene is too dim/muddy (max pixel={peak_luma:.1f} < 120; use vibrant luminous colors & bloom)")
 
     motion_delta = max(
         float(np.mean(np.abs(f_q1.astype(np.float32) - f0.astype(np.float32)))),
@@ -206,9 +149,9 @@ def load_and_verify_scene_module(code_str, module_path, duration_sec):
     if motion_delta < 1.5:
         raise ValueError(f"Rendered scene is nearly static across frames (max delta={motion_delta:.2f} < 1.5)")
 
-    if dt_three_frames > 1.8:
+    if dt_three_frames > 1.5:
         raise TimeoutError(
-            f"Three test frames took {dt_three_frames:.2f}s (>1.8s budget); vectorize NumPy/PIL operations instead of Python pixel loops."
+            f"Three test frames took {dt_three_frames:.2f}s (>1.5s budget for 60fps); use `render_fx.StudioFrame` + vectorized NumPy/cv2 instead of slow loops."
         )
 
     # Preflight 3: test audio synthesis
@@ -228,38 +171,61 @@ def load_and_verify_scene_module(code_str, module_path, duration_sec):
     return mod, state
 
 
-def generate_bespoke_scene_with_self_heal(engine, target_prompt, insight_context, duration_sec, module_path):
-    """Asks Gemini to write bespoke Python visual + stereo DSP audio code, then tests and auto-repairs up to 3x."""
+def generate_bespoke_scene_with_self_heal(engine, target_prompt, insight_context, self_rules, duration_sec, module_path):
+    """Asks Gemini to write bespoke 60 FPS studio visual + musical DSP audio code, then tests and auto-repairs up to 4x."""
     base_prompt = f"""
-You are a Principal Creative Technologist, 3D/2D Shader & Physics Simulation Engineer, and Procedural Sound Designer.
-Write a complete, self-contained, ultra-satisfying Python module that renders a 720x1280 (9:16 vertical), {FPS} FPS, {duration_sec}-second seamless loop video AND synchronized stereo audio for this exact creative blueprint:
+You are a Master Viral Short-Form Procedural Animation Engineer, 2D Physics Designer, and Musical ASMR Sound Architect.
+Write a complete, self-contained, ULTRA-SATISFYING Python module that renders a **720x1280 (9:16 vertical), {FPS} FPS, {duration_sec}-second** luminous 2D physics / harmonic pattern video AND synchronized musical stereo audio for this exact creative blueprint:
 
 CREATIVE BLUEPRINT:
 {json.dumps(target_prompt, ensure_ascii=False, indent=2)}
 
+BRAIN'S SELF-LEARNED CREATIVE RULES (obey strictly):
+{json.dumps(self_rules, ensure_ascii=False)[:1000]}
+
 CHANNEL INSIGHTS & WINNING PATTERNS TO HONOR:
 {json.dumps(insight_context, ensure_ascii=False)[:1800]}
 
+AESTHETIC BENCHMARK (WHAT MAKES THESE VIDEOS GO VIRAL):
+- Deep studio obsidian/midnight dark canvas (`fx.make_studio_backdrop(width, height)`), ZERO clutter, ZERO ugly text boxes or watermarks!
+- Silky **60 FPS** physics or exact harmonic wave mathematics with radiant, vibrant spectrum/neon/pastel glowing orbs, arcs, beams, pegs, or bars, bright specular white-tinted cores, smooth fading comet/ghost motion trails (`fx.draw_trail`), reactive impact flashes (`fx.draw_peg`, `fx.draw_ripple`), and lush multi-pass additive neon bloom (`frame.finalize(bloom_strength=0.85, bloom_radius=21)`).
+- Real visual payoff & progression from Frame 0 (instant motion, NEVER empty/blank at u=0!) through a mesmerizing climax/stacking/alignment/cascade.
+- Optional minimalist live counter (`frame.draw_counter(f"BALLS  {{count}}")`) ONLY when the physics mechanic genuinely counts balls/bounces/escapes — otherwise pure clean full-bleed visuals with zero text!
+- Crisp, addictive **musical scale audio** (`fx.AudioMixer` + `fx.scale_freq`) where EVERY physical bounce, peg hit, wall impact, ring crossing, or wave turning point fires a warm harmonic note (`marimba`, `crystal`, `kalimba`, `glass`, `harp`, `piano`, `bell`, `thock`, `sub`) panned to the object's X position!
+
+BUILT-IN STUDIO TOOLKIT YOU SHOULD IMPORT (`import render_fx as fx`):
+- `fx.make_studio_backdrop(width, height, top_rgb=(7,8,20), bottom_rgb=(3,4,11), vignette=0.35)` -> float32 BGR backdrop
+- `fx.spectrum_color(t, s=0.88, v=1.0, hue_start=0.52, hue_span=0.85)` / `fx.hsv_to_rgb(h, s, v)` / `fx.lerp_color(c1, c2, t)` -> `(R,G,B)`
+- `frame = fx.StudioFrame(backdrop)` with fast anti-aliased OpenCV methods:
+  * `frame.draw_orb(x, y, radius, color_rgb, alpha=1.0, glow_boost=0.95, hot_core=0.55)`
+  * `frame.draw_trail(points_list, radius, color_rgb, max_alpha=0.62, glow_boost=0.45, shrink=0.45)`
+  * `frame.draw_peg(x, y, radius, base_rgb=(145,160,200), flash=0.0, flash_rgb=(255,255,255))`
+  * `frame.draw_ring(cx, cy, radius, color_rgb, thickness=3, glow_boost=0.75, start_deg=0.0, end_deg=360.0)`
+  * `frame.draw_line(p1, p2, color_rgb, thickness=2, glow_boost=0.55)`
+  * `frame.draw_ripple(cx, cy, radius, color_rgb, intensity=0.7)`
+  * `frame.draw_rect(x0, y0, x1, y1, color_rgb, filled=True, thickness=2, glow_boost=0.4)`
+  * `frame.draw_counter(text, y=86, font_size=48, color_rgb=(245,248,255))`
+  * `frame.finalize(bloom_strength=0.85, bloom_radius=21)` -> `(height, width, 3)` uint8 RGB!
+- `fx.scale_freq(index, scale_name="pentatonic"|"minor_pentatonic"|"major"|"lydian"|"dorian"|"hirajoshi", root_midi=60, octaves=3)`
+- `mixer = fx.AudioMixer(duration_sec, sample_rate)`:
+  * `mixer.add_note(t_sec, freq_hz, pan=-0.9..0.9, velocity=0.75, timbre="marimba"|"crystal"|"kalimba"|"glass"|"harp"|"piano"|"bell"|"thock"|"sub", decay_sec=0.45)`
+  * `mixer.finalize(reverb_mix=0.22)` -> `(N, 2)` float32 stereo audio!
+
 STRICT TECHNICAL CONTRACT (YOUR CODE WILL BE EXECUTED DIRECTLY):
-1. Allowed imports ONLY: `math`, `random`, `numpy as np`, `scipy` (e.g. `scipy.ndimage`, `scipy.signal`), `PIL.Image`, `PIL.ImageDraw`, `PIL.ImageFilter`.
-2. Python 3.11 + NumPy 2.x + Pillow 10+ compatibility rules:
-   - NEVER use removed aliases `np.int`, `np.float`, `np.bool`, or `Image.ANTIALIAS` (use `int`, `float`, `bool`, `Image.Resampling.LANCZOS`).
-   - Always ensure `x1 >= x0` and `y1 >= y0` in `draw.ellipse([x0, y0, x1, y1])` and `draw.rectangle(...)`.
-3. You MUST define these exact three top-level functions:
+1. Allowed imports ONLY: `math`, `random`, `collections`, `numpy as np`, `cv2`, `scipy` (e.g. `scipy.ndimage`, `scipy.signal`), `PIL.Image`, `PIL.ImageDraw`, `PIL.ImageFilter`, `render_fx as fx`.
+2. Define these exact three top-level functions:
    - `def init_state(width: int, height: int, fps: int, duration_sec: int) -> dict:`
-     Precompute coordinate grids, smooth background gradient, color palettes, physics/geometry trajectories across `total_frames = fps * duration_sec`, and record exact `(t_sec, freq_hz, pan_minus1_to_1, velocity_0_to_1, timbre_tag)` sound trigger events into `state["audio_events"]`.
+     IMPORTANT FOR STATEFUL PHYSICS (collisions, gravity, plinko, bouncing rings, multiplying balls, stacking bins): pre-simulate ALL `total_frames = fps * duration_sec` frames in `init_state` with sub-stepping (e.g. 4 substeps/frame) and store lightweight per-frame snapshots in `state["frames"]` AND exact `(t_sec, freq_hz, pan, velocity, timbre, decay_sec)` sound events in `state["audio_events"]`! That way `render_frame(u, t_sec, width, height, state)` simply looks up `frame_idx = min(total_frames - 1, int(round(u * total_frames)))` and renders in <15ms/frame!
+     For purely harmonic/periodic waves (pendulum waves, Lissajous, phase lattices), make motion use exact integer multiples of `2 * math.pi * u` so it loops seamlessly, and pre-record every peak/turning-point/crossing sound event in `state["audio_events"]`.
    - `def render_frame(u: float, t_sec: float, width: int, height: int, state: dict) -> np.ndarray:`
-     `u` is normalized loop phase in `[0.0, 1.0)`. Must return a `np.ndarray` of shape `(height, width, 3)` and `dtype=np.uint8`.
-     CRITICAL PERFORMANCE RULE: Must render in **under 35 milliseconds per frame** on CPU! Use vectorized NumPy arrays + `PIL.ImageDraw` primitives + `scipy.ndimage.gaussian_filter` (on downscaled glow layers if needed) — NEVER write nested Python `for y in range(1280): for x in range(720):` loops!
+     Must return `(height, width, 3)` `uint8` RGB in **under 25ms/frame** using `fx.StudioFrame`.
    - `def render_audio(duration_sec: float, sample_rate: int, state: dict) -> np.ndarray:`
-     Synthesize rich, warm, tactile stereo sound (harmonic marimba/chime overtones, glass/wood ASMR clicks, sub-bass swells, stereo ping-pong delay, anti-click envelopes) triggered directly by `state["audio_events"]`. Return `np.ndarray` of shape `(int(duration_sec * sample_rate), 2)` in `float32` normalized to `[-0.88, 0.88]`.
-4. VISUAL CRAFT & SEAMLESS LOOP MANDATE:
-   - Every periodic motion MUST use integer multiples of `2 * math.pi * u` so frame at `u=1.0` matches `u=0.0` identically with zero jump cut.
-   - Do NOT draw text overlays in `render_frame` (the pipeline overlays the crisp hook typography cleanly afterward). Keep the center 65% of the 720x1280 frame visually captivating with depth, specular highlights, glow halos, trails, and satisfying geometric/physical precision.
+     Use `fx.AudioMixer(duration_sec, sample_rate)` to synthesize every event in `state["audio_events"]` (throttle if >1500 events to keep audio crisp & clean, never muddy!) and return `mixer.finalize(reverb_mix=0.22)`.
+3. Python 3.11 + NumPy 2.x safety: NEVER use `np.int`, `np.float`, `np.bool`. Clamp coordinates and radii cleanly.
 
 Return ONLY valid JSON with keys:
 {{
-  "director_notes": "2-sentence summary of the custom physics & audio architecture you coded",
+  "director_notes": "2-sentence summary of the 60fps physics/pattern mechanics, visual glow architecture, and musical scale design you coded",
   "python_code": "Complete runnable Python module source code as a single string"
 }}
 """
@@ -281,7 +247,7 @@ ERROR TRACEBACK:
 {last_code[:12000]}
 [END_PREVIOUS_CODE]
 
-Fix the exact bug while keeping the visual richness, vectorized speed (<35ms/frame), real kinetic motion across frames, seamless 2*pi*u loop closure, and rich non-silent synchronized stereo audio.
+Fix the exact bug while keeping the luminous 60 FPS visual craft (bright vibrant glow, peak luma >= 120, fast <25ms/frame via `render_fx.StudioFrame` / `cv2`), genuine kinetic motion across frames, and lush synchronized musical scale stereo audio via `fx.AudioMixer`.
 Return ONLY valid JSON: {{"director_notes": "...", "python_code": "..."}}
 """
         print(f"[VideoGen] Asking Gemini to generate custom scene code (attempt {attempt}/4)...", flush=True)
@@ -306,64 +272,6 @@ Return ONLY valid JSON: {{"director_notes": "...", "python_code": "..."}}
             print(f"[VideoGen] Preflight check failed on attempt {attempt}: {verify_err}", flush=True)
 
     raise RuntimeError(f"Custom scene code failed verification after 4 attempts: {last_error[:400]}")
-
-
-# ==============================================================================
-# BUILT-IN EMERGENCY FALLBACK ENGINE (ONLY IF GEMINI API IS 100% DOWN)
-# ==============================================================================
-def render_fallback_scene(duration_sec, ffmpeg_stdin, wav_path):
-    """High-craft vectorized fallback loop if all Gemini API keys are rate-limited."""
-    total_frames = duration_sec * FPS
-    yy, xx = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
-    y_norm = (yy / float(HEIGHT))[:, :, None]
-    bg = (
-        np.array([10, 12, 24], dtype=np.float32)[None, None, :] * (1.0 - y_norm)
-        + np.array([22, 14, 38], dtype=np.float32)[None, None, :] * y_norm
-    ).astype(np.uint8)
-
-    scale = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51]
-    palette = [(56, 189, 248), (168, 85, 247), (244, 63, 94), (52, 211, 153), (251, 191, 36)]
-    cx, cy = WIDTH * 0.5, HEIGHT * 0.49
-    events = []
-
-    for f in range(total_frames):
-        u = f / float(total_frames)
-        two_pi_u = 2.0 * math.pi * u
-        img = Image.fromarray(bg.copy(), mode="RGB")
-        draw = ImageDraw.Draw(img, "RGBA")
-
-        for ring in range(8):
-            r = 58.0 + ring * 38.0
-            col = palette[ring % len(palette)]
-            draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(col[0], col[1], col[2], 70), width=2)
-            turns = 1 + (ring % 4)
-            direction = 1.0 if ring % 2 == 0 else -1.0
-            ang = direction * turns * two_pi_u
-            prev_ang = direction * turns * (2.0 * math.pi * ((f - 1) % total_frames) / float(total_frames))
-            if math.cos(prev_ang) < 0.0 <= math.cos(ang):
-                events.append((f / float(FPS), scale[ring % len(scale)], math.sin(ang), 0.75))
-            px = cx + r * math.cos(ang)
-            py = cy + r * math.sin(ang)
-            draw.ellipse([px - 22, py - 22, px + 22, py + 22], fill=(col[0], col[1], col[2], 55))
-            draw.ellipse([px - 12, py - 12, px + 12, py + 12], fill=(col[0], col[1], col[2], 245))
-            draw.ellipse([px - 5, py - 5, px - 1, py - 1], fill=(255, 255, 255, 220))
-
-        ffmpeg_stdin.write(np.ascontiguousarray(np.asarray(img, dtype=np.uint8)).tobytes())
-
-    total_samples = duration_sec * SAMPLE_RATE
-    left = np.zeros(total_samples, dtype=np.float32)
-    right = np.zeros(total_samples, dtype=np.float32)
-    for t_sec, freq, pan, vel in events:
-        s0 = int(t_sec * SAMPLE_RATE)
-        n = min(int(0.5 * SAMPLE_RATE), total_samples - s0)
-        if n <= 8:
-            continue
-        t = np.arange(n, dtype=np.float32) / float(SAMPLE_RATE)
-        env = np.exp(-t * 8.0) * (1.0 - np.exp(-t * 600.0))
-        sig = (np.sin(2.0 * np.pi * freq * t) + 0.35 * np.sin(4.0 * np.pi * freq * t) * np.exp(-t * 14.0)) * env * vel * 0.32
-        left[s0 : s0 + n] += sig * math.sqrt(0.5 * (1.0 - pan))
-        right[s0 : s0 + n] += sig * math.sqrt(0.5 * (1.0 + pan))
-    write_stereo_wav(np.stack([left, right], axis=1), wav_path)
 
 
 def write_stereo_wav(stereo_float, wav_path):
@@ -446,17 +354,12 @@ def main():
 
         prompt_id = re.sub(r"[^a-zA-Z0-9_-]", "-", str(target_prompt.get("prompt_id") or "loop")).strip("-") or "loop"
         concept_title = str(target_prompt.get("concept_title") or prompt_id)
-        duration_sec = clamp_int(target_prompt.get("duration_sec", 16), 14, 20)
-        hook_text = target_prompt.get("on_screen_hook") or concept_title
-        bottom_tag = target_prompt.get("bottom_tag") or ""
-
-        vis = target_prompt.get("visual_spec") if isinstance(target_prompt.get("visual_spec"), dict) else {}
-        bg_hint = str(vis.get("background_style") or "").lower()
-        is_dark = not any(w in bg_hint for w in ("pastel", "light", "white", "cream", "ivory"))
+        duration_sec = clamp_int(target_prompt.get("duration_sec", 18), 14, 22)
 
         insight_ctx = ((state.get("latest_insights") or {}).get(args.channel_pair) or {}).get("strategic_analysis") or {}
+        self_rules = state.get("self_rules") or []
 
-        print(f"[VideoGen] Pair={args.channel_pair} | Prompt='{prompt_id}' ({concept_title}) | {duration_sec}s", flush=True)
+        print(f"[VideoGen] Pair={args.channel_pair} | Prompt='{prompt_id}' ({concept_title}) | {duration_sec}s @ {FPS}fps", flush=True)
 
         raw_video_path = "raw_loop.mp4"
         wav_path = "loop_audio.wav"
@@ -469,6 +372,7 @@ def main():
             engine=engine,
             target_prompt=target_prompt,
             insight_context=insight_ctx,
+            self_rules=self_rules,
             duration_sec=duration_sec,
             module_path=module_path,
         )
@@ -486,22 +390,18 @@ def main():
             "-an",
             "-c:v", "libx264",
             "-pix_fmt", "yuv420p",
-            "-crf", "18",
-            "-preset", "medium",
+            "-crf", "17",
+            "-preset", "fast",
             raw_video_path,
         ]
         proc = subprocess.Popen(ffmpeg_video_cmd, stdin=subprocess.PIPE)
         try:
-            if scene_mod is not None:
-                total_frames = duration_sec * FPS
-                for f in range(total_frames):
-                    u = f / float(total_frames)
-                    t_sec = f / float(FPS)
-                    frame_rgb = scene_mod.render_frame(u, t_sec, WIDTH, HEIGHT, scene_state)
-                    frame_rgb = apply_hook_overlays_to_array(frame_rgb, hook_text, bottom_tag, is_dark=is_dark)
-                    proc.stdin.write(np.ascontiguousarray(frame_rgb, dtype=np.uint8).tobytes())
-            else:
-                render_fallback_scene(duration_sec, proc.stdin, wav_path)
+            total_frames = duration_sec * FPS
+            for f in range(total_frames):
+                u = f / float(total_frames)
+                t_sec = f / float(FPS)
+                frame_rgb = scene_mod.render_frame(u, t_sec, WIDTH, HEIGHT, scene_state)
+                proc.stdin.write(np.ascontiguousarray(frame_rgb, dtype=np.uint8).tobytes())
         finally:
             if proc.stdin:
                 try:
@@ -557,6 +457,7 @@ def main():
             "generation_mode": gen_mode,
             "director_notes": director_notes,
             "duration_sec": duration_sec,
+            "fps": FPS,
             "resolution": f"{WIDTH}x{HEIGHT}",
             "drive_file_id": drive_info["drive_file_id"],
             "drive_file_name": drive_info["drive_file_name"],
