@@ -193,9 +193,82 @@ def normalize_hashtags(raw_tags, prompt_tags=None):
 
     return tags[:15]
 
-def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_caption="", override_hashtags=""):
+try:
+    from scripts.gemini_engine import GeminiEngine
+except ModuleNotFoundError:
+    try:
+        from gemini_engine import GeminiEngine
+    except ModuleNotFoundError:
+        GeminiEngine = None
+
+
+GENERIC_CAPTION_PATTERNS = (
+    r"send\s+this\s+to\s+someone\s+who\s+needs\s+(?:a|their)\s+brain\s+reset[!.\s]*",
+    r"needs\s+(?:a|their)\s+brain\s+reset[!.\s]*",
+)
+
+
+def _scrub_generic_spam(text):
+    s = str(text or "")
+    for pat in GENERIC_CAPTION_PATTERNS:
+        s = re.sub(pat, "", s, flags=re.IGNORECASE)
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
+def _is_weak_caption(text, concept_title):
+    s = _scrub_generic_spam(text)
+    if not s or len(s) < 28:
+        return True
+    if s.lower() == str(concept_title or "").strip().lower():
+        return True
+    # Weak if no engagement question, challenge, or callout exists
+    has_hook = bool(re.search(r"(\?|comment|guess|pick|predict|watch|catch|rate|team|second|0:|before|which|who|did you|would you)", s, flags=re.I))
+    return not has_hook
+
+
+def _synthesize_native_packaging(concept, base_caption, prompt_rec, hashtags, channel_pair):
+    """Generates bespoke YT Shorts curiosity title/desc + IG Reels comment-hook caption via strict 4-model GeminiEngine."""
+    if GeminiEngine is None or not (env_clean("GEMINI_API_KEYS") or env_clean("GEMINI_API_KEY")):
+        return None
+    try:
+        engine = GeminiEngine()
+        visual_spec = prompt_rec.get("visual_spec") if isinstance(prompt_rec.get("visual_spec"), dict) else {}
+        audio_spec = prompt_rec.get("audio_spec") if isinstance(prompt_rec.get("audio_spec"), dict) else {}
+        screen_heading = str(prompt_rec.get("screen_heading") or "")
+        prompt = f"""You are an elite viral short-form packaging strategist for {channel_pair} (@loop.smooth).
+Craft platform-native, high-engagement metadata for this exact 60fps 2D physics/ASMR video:
+- CONCEPT TITLE: {concept}
+- SCREEN HEADING: {screen_heading or "(none)"}
+- SCENE MECHANIC: {str(visual_spec.get("scene_concept") or "")[:240]}
+- CLIMAX/PAYOFF: {str(visual_spec.get("escalation_and_climax") or "")[:240]}
+- AUDIO DESIGN: {str(audio_spec.get("timbre") or "")} / {str(audio_spec.get("scale") or "")}
+- EXISTING DRAFT CAPTION: {base_caption[:260]}
+- HASHTAGS: {" ".join(hashtags[:10])}
+
+STRICT RULES:
+1. BANNED CLICHES: NEVER write "Send this to someone who needs a brain reset" or generic filler!
+2. YouTube Shorts (`yt_title`, `yt_description`):
+   - `yt_title`: <= 86 chars, punchy curiosity gap faithful to this exact video, ending with `#Shorts`.
+   - `yt_description`: 1-2 short punchy lines + a natural viewer question + clean hashtags.
+3. Instagram Reels (`ig_caption`):
+   - Strictly ZERO `#Shorts` or `#Short` anywhere!
+   - Open with a sharp 1-line scroll-stop comment/prediction/timestamp/sound-rating hook tailored to THIS exact visual mechanic (drives real comments & shares), then 6-10 clean niche hashtags on a clean break.
+
+Return ONLY valid JSON:
+{{"yt_title": "...", "yt_description": "...", "ig_caption": "..."}}"""
+        res = engine.generate_json(prompt, use_search=False, temperature=0.65, timeout=45)
+        if isinstance(res, dict) and (res.get("ig_caption") or res.get("yt_title")):
+            return res
+    except Exception as exc:
+        print(f"[Uploader] Native packaging Gemini assist skipped (using clean fallback): {exc}", flush=True)
+    return None
+
+
+def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_caption="", override_hashtags="", channel_pair="pair1"):
     concept = str(
         override_title
+        or video_rec.get("yt_title")
+        or prompt_rec.get("yt_title")
         or video_rec.get("title")
         or video_rec.get("concept_title")
         or prompt_rec.get("concept_title")
@@ -203,13 +276,14 @@ def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_
         or "Hypnotic Visual Loop"
     ).strip()
 
-    hook = str(prompt_rec.get("on_screen_hook") or "").strip()
-    base_caption = str(
+    hook = str(prompt_rec.get("on_screen_hook") or prompt_rec.get("screen_heading") or "").strip()
+    raw_caption = str(
         override_caption
         or video_rec.get("caption")
         or prompt_rec.get("caption")
         or ""
     ).strip()
+    base_caption = _scrub_generic_spam(raw_caption)
 
     hashtags = normalize_hashtags(
         override_hashtags or video_rec.get("hashtags"),
@@ -217,9 +291,18 @@ def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_
     )
     hashtag_line = " ".join(hashtags)
 
-    clean_title = re.sub(r"\s+", " ", concept).strip(" .|-")
+    # If caption is missing/generic/lacks a comment hook (and caller didn't pass a strong explicit override), upgrade via Gemini
+    ai_pkg = None
+    if _is_weak_caption(raw_caption, concept) or re.search(r"brain\s+reset", raw_caption, flags=re.I):
+        ai_pkg = _synthesize_native_packaging(concept, base_caption, prompt_rec or {}, hashtags, channel_pair)
+
+    if ai_pkg and ai_pkg.get("yt_title") and not override_title:
+        clean_title = re.sub(r"\s+", " ", str(ai_pkg["yt_title"])).strip(" .|-")
+    else:
+        clean_title = re.sub(r"\s+", " ", concept).strip(" .|-")
+
     if "#shorts" not in clean_title.lower():
-        suffix = " ✨ #Shorts"
+        suffix = " #Shorts"
         if len(clean_title) + len(suffix) <= 100:
             yt_title = f"{clean_title}{suffix}"
         else:
@@ -227,25 +310,36 @@ def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_
     else:
         yt_title = clean_title[:100]
 
-    yt_desc_parts = [clean_title]
-    if base_caption and base_caption.lower() != clean_title.lower():
-        yt_desc_parts.append(base_caption)
-    if hook and hook.lower() not in clean_title.lower():
-        yt_desc_parts.append(f"Loop focus: {hook}")
-    if hashtag_line:
-        yt_desc_parts.append(hashtag_line)
-    yt_description = "\n\n".join(yt_desc_parts)[:4900]
+    if ai_pkg and ai_pkg.get("yt_description") and not override_caption:
+        yt_description = _scrub_generic_spam(str(ai_pkg["yt_description"]))[:4900]
+    else:
+        yt_desc_parts = [clean_title]
+        if base_caption and base_caption.lower() != clean_title.lower():
+            yt_desc_parts.append(base_caption)
+        if hook and hook.lower() not in clean_title.lower():
+            yt_desc_parts.append(f"Loop focus: {hook}")
+        if hashtag_line:
+            yt_desc_parts.append(hashtag_line)
+        yt_description = "\n\n".join(yt_desc_parts)[:4900]
 
     # Strip #Shorts / #Short completely from Instagram title, body, and hashtags
-    ig_clean_title = re.sub(r"#shorts?\b", "", clean_title, flags=re.IGNORECASE).strip(" ✨.|-")
-    ig_clean_body = re.sub(r"#shorts?\b", "", base_caption, flags=re.IGNORECASE).strip()
     ig_tags = [t for t in hashtags if t.lower() not in ("#shorts", "#short")][:15]
-    ig_parts = [f"{ig_clean_title} ✨"]
-    if ig_clean_body and ig_clean_body.lower() != ig_clean_title.lower():
-        ig_parts.append(ig_clean_body)
-    if ig_tags:
-        ig_parts.append(".\n.\n" + " ".join(ig_tags))
-    ig_caption = "\n\n".join(ig_parts)[:2150]
+    if ai_pkg and ai_pkg.get("ig_caption") and not override_caption:
+        ig_caption = re.sub(r"#shorts?\b", "", _scrub_generic_spam(str(ai_pkg["ig_caption"])), flags=re.IGNORECASE).strip()
+        if ig_tags and "#" not in ig_caption:
+            ig_caption = f"{ig_caption}\n\n" + " ".join(ig_tags[:10])
+        ig_caption = ig_caption[:2150]
+    else:
+        ig_clean_title = re.sub(r"#shorts?\b", "", clean_title, flags=re.IGNORECASE).strip(" ✨.|-")
+        ig_clean_body = re.sub(r"#shorts?\b", "", base_caption, flags=re.IGNORECASE).strip()
+        ig_parts = [f"{ig_clean_title}"]
+        if ig_clean_body and ig_clean_body.lower() != ig_clean_title.lower():
+            ig_parts.append(ig_clean_body)
+        else:
+            ig_parts.append("Did you catch the exact climax second? Drop your timestamp below!")
+        if ig_tags:
+            ig_parts.append(".\n.\n" + " ".join(ig_tags))
+        ig_caption = "\n\n".join(ig_parts)[:2150]
 
     plain_tags = [t.lstrip("#") for t in hashtags][:20]
 
@@ -607,6 +701,7 @@ def main():
             override_title=args.title,
             override_caption=args.caption,
             override_hashtags=args.hashtags,
+            channel_pair=args.channel_pair,
         )
         print(f"[Uploader] Title='{meta['yt_title']}' | Hashtags={' '.join(meta['hashtags'])}", flush=True)
 

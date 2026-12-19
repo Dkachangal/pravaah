@@ -349,7 +349,6 @@ def fetch_brain(worker_url):
 ALLOWED_MODELS = [
   "gemini-3.6-flash",
   "gemini-3.5-flash-lite",
-  "gemini-3.8-flash",
   "gemini-3.1-flash-lite",
   "gemini-3-flash-preview"
 ]
@@ -570,19 +569,22 @@ VIRAL HOOK, STORY ARC & INFINITE VARIETY (ZERO HARDCODING!):
 2. **Real Progression & Climax (NO Boring Static Loops!)**: Frame 0 must ALREADY have bright glowing action. Every 2-3 seconds must visibly escalate (more balls, faster bounces, rising columns, rings breaking, closer scores, approaching sync) leading to an unmistakable payoff/winner/alignment in the final seconds!
 3. **Cool Modern Typography (Optional, Never Boring)**: Include a punchy 2-4 word `screen_heading` (e.g., `"WHO WILL WIN?"`, `"CAN IT ESCAPE?"`, `"WAIT FOR THE SYNC"`, `"1 BALL TO 120"`) and optional short `heading_subtitle` + `heading_style` (`"cyber"|"gold"|"fire"|"emerald"|"rainbow"`), OR set `screen_heading` to `""` when pure full-bleed hypnotic symmetry works better! Also specify `use_scoreboard: true/false` when teams/columns compete.
 4. **Addictive Musical Scale ASMR Audio**: Every bounce, peg hit, wall impact, ring escape, or phase turn triggers a crisp musical note (`marimba`, `crystal`, `kalimba`, `glass`, `harp`, `piano`, `bell`, `thock`) in a coherent scale (`pentatonic`, `minor_pentatonic`, `major`, `lydian`, `dorian`, `hirajoshi`) with stereo X-panning!
-5. **100% Uniqueness**: Zero overlap in mechanic, visual layout, or palette with `ALL PAST CONCEPTS` OR with other blueprints in this batch. Explicitly tie each concept to either a Live Trend signal or a Channel Insight finding!
+5. **100% Uniqueness & Mandatory Trends x Insights Fusion**: Zero overlap in mechanic, visual layout, or palette with `ALL PAST CONCEPTS` OR with other blueprints in this batch. EVERY concept MUST visibly combine BOTH (a) a specific live signal from Trends/YT/IG/Autocomplete/Web AND (b) a verified insight from our Channel Analytics (winner mechanic, optimal duration, or active experiment) — never generic standalone ideas!
+6. **Platform-Native Viral Packaging (ZERO Generic Spam)**: NEVER write recycled filler like "Send this to someone who needs a brain reset!". For every blueprint, craft:
+   - `yt_title`: sharp scroll-stop YouTube Shorts curiosity title (<=86 chars, natural, no clickbait lies, ends with `#Shorts`).
+   - `caption`: punchy Instagram Reels engagement hook tailored to THIS exact video's mechanic (e.g., team-pick prediction before 0:04, exact timestamp-catch challenge, or sound-satisfaction poll — strictly ZERO `#Shorts` and ZERO "brain reset" clichés).
 
 Return ONLY one valid JSON object with this schema:
 {{"channel_pair":"{a.channel_pair}","niche":"{a.niche}",
 "trend_summary":"3-4 sentences synthesizing live trends + our channel insights and what fresh 2D viral hooks we are testing",
 "winning_patterns":{{"hooks":[""],"visual_mechanics":[""],"audio_triggers":[""],"optimal_duration_sec":18}},
-"content_prompts":[{{"prompt_id":"unique-kebab-case-id","concept_title":"","production_mode":"flat_2d_physics_60fps","duration_sec":18,
+"content_prompts":[{{"prompt_id":"unique-kebab-case-id","concept_title":"","yt_title":"Punchy YT Shorts curiosity title <=86 chars #Shorts","production_mode":"flat_2d_physics_60fps","duration_sec":18,
 "fps":60,"resolution":"720x1280","screen_heading":"2-4 PUNCHY WORDS OR EMPTY","heading_subtitle":"OPTIONAL SHORT SUBTITLE OR EMPTY","heading_style":"cyber|gold|fire|emerald|rainbow","use_scoreboard":false,
 "visual_spec":{{"scene_concept":"clear flat 2D concept & viewer hook","physics_and_layout_2d":"exact flat 2D layout spanning y=200..1220 (walls, pegs, rings, bins, columns, balls, or wave rows)","glow_and_trail_design":"neon palette, trails, impact flashes","escalation_and_climax":"exact progression from 0s -> mid -> finale/winner",
 "background_style":"deep obsidian midnight gradient","color_palette":["#hex","#hex","#hex","#hex","#hex"]}},
 "audio_spec":{{"timbre":"marimba|crystal|kalimba|glass|harp|piano|bell|thock","scale":"pentatonic|minor_pentatonic|major|lydian|dorian|hirajoshi","sync_rule":"exact physical event -> musical note mapping"}},
-"caption":"engaging short caption with a comment prediction or DM-share trigger (no #Shorts)","hashtags":["#a","#b","#c","#d","#e","#f"],
-"trend_reference":"which live trend signal AND/OR channel insight inspired this"}}]}}
+"caption":"bespoke Instagram Reels comment/prediction/timestamp hook tailored to this exact video (ZERO #Shorts, ZERO brain-reset spam)","hashtags":["#a","#b","#c","#d","#e","#f"],
+"trend_reference":"exact Live Trend signal + exact Channel Insight finding combined to invent this concept"}}]}}
 """
     try:
         analysis = call_gemini(prompt, max_retries_per_model=2, timeout=180, use_search=env("TREND_USE_SEARCH") == "1")

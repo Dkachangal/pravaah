@@ -76,6 +76,8 @@ jobs:
           PRAVAAH_WORKER_URL: ${{ secrets.PRAVAAH_WORKER_URL }}
           PRAVAAH_CALLBACK_SECRET: ${{ secrets.PRAVAAH_CALLBACK_SECRET }}
           APP_SECRET: ${{ secrets.APP_SECRET }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
           GDRIVE_CLIENT_SECRETS_JSON: ${{ secrets.GDRIVE_CLIENT_SECRETS_JSON }}
           GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}

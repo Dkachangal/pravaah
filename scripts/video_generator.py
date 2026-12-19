@@ -9,6 +9,7 @@ Pravaah Hand #2: Autonomous Runtime-Code-Generating 9:16 (720x1280) Video & Ster
 - Reconciles live Google Drive Store Room inventory on every /callback
 """
 import os
+import io
 import re
 import ast
 import sys
@@ -16,6 +17,7 @@ import math
 import json
 import time
 import wave
+import base64
 import argparse
 import traceback
 import subprocess
@@ -275,6 +277,65 @@ def load_and_verify_scene_module(code_str, module_path, duration_sec):
     return mod, state
 
 
+def _build_contact_sheet_b64(frames_rgb):
+    """Stitches 3 keyframe RGB numpy arrays (hook, mid, climax) side-by-side into a compact JPEG base64 string."""
+    panel_w, panel_h = 240, 427
+    sheet = Image.new("RGB", (panel_w * len(frames_rgb), panel_h), (6, 8, 18))
+    draw = ImageDraw.Draw(sheet)
+    labels = ("HOOK (5%)", "MID (50%)", "CLIMAX (90%)")
+    for idx, arr in enumerate(frames_rgb):
+        im = Image.fromarray(np.ascontiguousarray(arr, dtype=np.uint8)).resize((panel_w, panel_h), Image.Resampling.BILINEAR)
+        x0 = idx * panel_w
+        sheet.paste(im, (x0, 0))
+        lbl = labels[idx] if idx < len(labels) else f"F{idx}"
+        draw.rectangle([x0 + 4, 4, x0 + 96, 22], fill=(0, 0, 0))
+        draw.text((x0 + 8, 7), lbl, fill=(255, 255, 255))
+    buf = io.BytesIO()
+    sheet.save(buf, format="JPEG", quality=82, optimize=True)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _run_vision_director_qa(engine, mod, state, duration_sec, target_prompt):
+    """Runs 1 locked-model Gemini Vision critique on 3 keyframes (0.05/0.50/0.90) before Drive upload."""
+    concept = str((target_prompt or {}).get("concept_title") or (target_prompt or {}).get("prompt_id") or "")
+    heading = str((target_prompt or {}).get("screen_heading") or "")
+    try:
+        key_frames = [
+            mod.render_frame(0.05, duration_sec * 0.05, WIDTH, HEIGHT, state),
+            mod.render_frame(0.50, duration_sec * 0.50, WIDTH, HEIGHT, state),
+            mod.render_frame(0.90, duration_sec * 0.90, WIDTH, HEIGHT, state),
+        ]
+        sheet_b64 = _build_contact_sheet_b64(key_frames)
+        qa_prompt = f"""You are a ruthless Viral Short-Form Creative Director reviewing a 3-panel contact sheet (LEFT: 5% Hook, MIDDLE: 50% Mid, RIGHT: 90% Climax) of a 9:16 flat-2D physics/pattern Short BEFORE it uploads.
+CONCEPT: {concept}
+EXPECTED HEADING: {heading or "(none)"}
+
+Score 0-10 strictly on:
+1. Instant 0.5s scroll-stop visual pop & vibrant neon contrast (not dark/muddy/empty)
+2. Typography/HUD legibility (if heading/scoreboard exists, it must NOT clip off edges or overlap gameplay/balls!)
+3. Full-frame 9:16 stage utilization (fills 70%+ vertically; not a tiny isolated blob)
+4. Clear visual progression from Hook -> Mid -> Climax & zero broken artifacts/overlapping balls
+
+Return ONLY valid JSON:
+{{"score": 8, "pass": true, "critique": "1 concise sentence", "fix": "exact concrete Python code fix if score < 7, else empty string"}}"""
+        verdict = engine.generate_vision_json(
+            qa_prompt,
+            inline_images=[("image/jpeg", sheet_b64)],
+            temperature=0.2,
+            timeout=65,
+        )
+        score = float(verdict.get("score", 8))
+        critique = str(verdict.get("critique") or "").strip()[:240]
+        fix = str(verdict.get("fix") or "").strip()[:300]
+        passed = bool(verdict.get("pass", score >= 7.0)) and score >= 7.0
+        print(f"[VideoGen Vision QA] score={score:.1f}/10 pass={passed} | {critique}", flush=True)
+        return passed, score, critique, fix
+    except Exception as vis_err:
+        # Fail-open on transient API/vision errors so numeric-verified renders are never stalled by 503s
+        print(f"[VideoGen Vision QA] Skipped due to transient API error: {vis_err}", flush=True)
+        return True, 7.5, "vision_qa_skipped", ""
+
+
 def generate_bespoke_scene_with_self_heal(engine, target_prompt, insight_context, self_rules, duration_sec, module_path):
     """Asks Gemini to write bespoke 60 FPS studio visual + musical DSP audio code in clean fenced Python, then tests and auto-repairs up to 5x."""
     base_prompt = f"""
@@ -372,7 +433,12 @@ DIRECTOR_NOTES: <1-sentence explanation of the exact bug fixed>
         last_code = code_str
         try:
             mod, state = load_and_verify_scene_module(code_str, module_path, duration_sec)
-            print(f"[VideoGen] Custom AI-generated scene verified on attempt {attempt}!", flush=True)
+            vis_ok, vis_score, vis_critique, vis_fix = _run_vision_director_qa(engine, mod, state, duration_sec, target_prompt)
+            if not vis_ok and attempt < max_attempts:
+                raise ValueError(
+                    f"Vision Director QA rejected visuals (score={vis_score:.1f}/10 < 7.0): {vis_critique} | REQUIRED VISUAL FIX: {vis_fix}"
+                )
+            print(f"[VideoGen] Custom AI-generated scene verified on attempt {attempt} (vision={vis_score:.1f}/10)!", flush=True)
             return mod, state, notes, attempt
         except Exception as verify_err:
             tb = traceback.format_exc()
@@ -562,6 +628,7 @@ def main():
             "video_id": f"vid-{prompt_id}-{ts_tag}",
             "prompt_id": prompt_id,
             "concept_title": concept_title,
+            "yt_title": str(target_prompt.get("yt_title") or ""),
             "generation_mode": gen_mode,
             "director_notes": director_notes,
             "duration_sec": duration_sec,

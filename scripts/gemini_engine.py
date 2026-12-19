@@ -73,9 +73,13 @@ class GeminiEngine:
     def log(self, msg):
         print(redact(msg, self.api_keys), flush=True)
 
-    def _send(self, model, key, prompt, json_mode=True, use_search=False, temperature=0.7, timeout=140):
+    def _send(self, model, key, prompt, json_mode=True, use_search=False, temperature=0.7, timeout=140, inline_images=None):
+        parts = [{"text": prompt}]
+        for mime_type, b64_data in (inline_images or []):
+            if b64_data:
+                parts.append({"inline_data": {"mime_type": mime_type or "image/jpeg", "data": b64_data}})
         payload = {
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"temperature": float(temperature)},
         }
         if json_mode:
@@ -121,7 +125,7 @@ class GeminiEngine:
             raise ValueError("Expected top-level JSON object")
         return obj
 
-    def _run_with_fallback(self, prompt, json_mode=True, use_search=False, temperature=0.7, timeout=140):
+    def _run_with_fallback(self, prompt, json_mode=True, use_search=False, temperature=0.7, timeout=140, inline_images=None):
         if not self.api_keys:
             raise RuntimeError("No GEMINI_API_KEYS configured in environment.")
 
@@ -163,6 +167,7 @@ class GeminiEngine:
                         use_search=use_search,
                         temperature=temperature,
                         timeout=timeout,
+                        inline_images=inline_images,
                     )
                     text = self._extract_text(raw)
                     result = self._extract_json(text) if json_mode else text
@@ -181,7 +186,7 @@ class GeminiEngine:
                         self.log(f"[Gemini] Model {model} unavailable (404); skipping immediately.")
                         break
                     if e.status == 400 and json_mode:
-                        # Plain-mode fallback if responseMimeType + search conflicts on a model
+                        # Plain-mode fallback if responseMimeType + search/vision conflicts on a model
                         try:
                             raw = self._send(
                                 model,
@@ -191,6 +196,7 @@ class GeminiEngine:
                                 use_search=use_search,
                                 temperature=temperature,
                                 timeout=timeout,
+                                inline_images=inline_images,
                             )
                             parsed = self._extract_json(self._extract_text(raw))
                             self.locked_model = model
@@ -216,3 +222,13 @@ class GeminiEngine:
 
     def generate_text(self, prompt, use_search=False, temperature=0.7, timeout=140):
         return self._run_with_fallback(prompt, json_mode=False, use_search=use_search, temperature=temperature, timeout=timeout)
+
+    def generate_vision_json(self, prompt, inline_images, temperature=0.3, timeout=90):
+        return self._run_with_fallback(
+            prompt,
+            json_mode=True,
+            use_search=False,
+            temperature=temperature,
+            timeout=timeout,
+            inline_images=inline_images,
+        )
