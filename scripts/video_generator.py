@@ -562,10 +562,22 @@ def main():
             "-r", str(FPS),
             "-i", "-",
             "-an",
+            "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
             "-c:v", "libx264",
+            "-profile:v", "high",
+            "-level:v", "4.2",
             "-pix_fmt", "yuv420p",
+            "-fps_mode", "cfr",
+            "-r", str(FPS),
+            "-g", str(FPS * 2),
+            "-keyint_min", str(FPS * 2),
+            "-sc_threshold", "0",
+            "-video_track_timescale", "60000",
             "-crf", "17",
             "-preset", "fast",
+            "-colorspace", "bt709",
+            "-color_primaries", "bt709",
+            "-color_trc", "bt709",
             raw_video_path,
         ]
         proc = subprocess.Popen(ffmpeg_video_cmd, stdin=subprocess.PIPE)
@@ -601,10 +613,33 @@ def main():
             "-c:a", "aac",
             "-b:a", "192k",
             "-shortest",
+            "-video_track_timescale", "60000",
             "-movflags", "+faststart",
             final_video_path,
         ]
         subprocess.run(mux_cmd, check=True)
+
+        # Post-mux hard ffprobe QA gate: mandatory 720x1280 @ 60fps + audio stream
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_streams", "-of", "json", final_video_path],
+            capture_output=True, text=True, check=True,
+        )
+        p_streams = json.loads(probe.stdout).get("streams") or []
+        v_s = next((s for s in p_streams if s.get("codec_type") == "video"), None)
+        a_s = next((s for s in p_streams if s.get("codec_type") == "audio"), None)
+        if not v_s or not a_s:
+            raise RuntimeError("Post-mux QA failed: missing video or audio stream.")
+        pw, ph = int(v_s.get("width") or 0), int(v_s.get("height") or 0)
+        def _p_rate(rs):
+            s = str(rs or "0/1")
+            if "/" in s:
+                n, d = s.split("/", 1)
+                return (float(n or 0) / float(d or 1)) if float(d or 0) > 0 else 0.0
+            return float(s or 0)
+        afps, rfps = _p_rate(v_s.get("avg_frame_rate")), _p_rate(v_s.get("r_frame_rate"))
+        if pw != WIDTH or ph != HEIGHT or afps < 59.5 or rfps < 59.5:
+            raise RuntimeError(f"Post-mux QA failed: mandatory {WIDTH}x{HEIGHT} @ 60fps required, got {pw}x{ph} @ avg={afps:.2f}fps r={rfps:.2f}fps")
+        print(f"[VideoGen QA PASS] {final_video_path}: {pw}x{ph} @ {afps:.2f}fps (r={rfps:.2f}), audio=ok", flush=True)
 
         ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
         drive_filename = f"{args.channel_pair}_{prompt_id}_{ts_tag}.mp4"

@@ -695,6 +695,26 @@ def main():
         size_bytes = download_video_from_drive(drive_file_id, local_mp4)
         print(f"[Uploader] Downloaded {size_bytes} bytes -> {local_mp4}", flush=True)
 
+        # Hard pre-upload 720x1280 @ 60fps verification (never upload 30fps or low-res video)
+        import shutil, subprocess
+        if shutil.which("ffprobe"):
+            pr = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate,r_frame_rate", "-of", "json", local_mp4],
+                capture_output=True, text=True, check=True,
+            )
+            vs = (json.loads(pr.stdout).get("streams") or [{}])[0]
+            vw, vh = int(vs.get("width") or 0), int(vs.get("height") or 0)
+            def _u_rate(rs):
+                s = str(rs or "0/1")
+                if "/" in s:
+                    n, d = s.split("/", 1)
+                    return (float(n or 0) / float(d or 1)) if float(d or 0) > 0 else 0.0
+                return float(s or 0)
+            afps, rfps = _u_rate(vs.get("avg_frame_rate")), _u_rate(vs.get("r_frame_rate"))
+            print(f"[Uploader QA] {video_id}: {vw}x{vh} @ avg={afps:.2f}fps r={rfps:.2f}fps", flush=True)
+            if vw != 720 or vh != 1280 or afps < 59.5 or rfps < 59.5:
+                raise RuntimeError(f"Upload blocked: mandatory 720x1280 @ 60fps required, got {vw}x{vh} @ avg={afps:.2f}fps r={rfps:.2f}fps")
+
         meta = build_aesthetic_metadata(
             video_rec,
             prompt_rec,
