@@ -1094,6 +1094,74 @@ def _compute_bouncy_feature_matrix(yt_videos):
     return out
 
 
+def _compute_pair1_creative_matrix(yt_videos, ig_media):
+    """Deterministic Pair 1 creative attribution: correlates physics archetype, title/hook style & velocity against views."""
+    now_utc = datetime.now(timezone.utc)
+    archetype_rules = [
+        ("ring_escape", r"ring|escape|lock|slotted|concentric|orbit|spiral"),
+        ("race_plinko_funnel", r"race|plinko|funnel|cascade|splitter|gate|column|vs"),
+        ("harmonic_pendulum_wave", r"pendulum|wave|harmonic|chladni|polyrhythm|sync|frequency|lattice"),
+        ("piston_fluid_legacy", r"piston|valve|gallium|mercury|porcelain|gyroscope|torus|fluid"),
+    ]
+    by_arch = {}
+    velocity_rows = []
+    for v in yt_videos or []:
+        title = str(v.get("title") or "")
+        meta = (v.get("pravaah_meta") or {})
+        blob = f"{title} {meta.get('director_notes', '')} {meta.get('prompt_id', '')}".lower()
+        arch = "other_2d"
+        for name, pat in archetype_rules:
+            if re.search(pat, blob):
+                arch = name
+                break
+        vw = safe_int(v.get("views"))
+        lk = safe_int(v.get("likes"))
+        cm = safe_int(v.get("comments"))
+        ret = (v.get("analytics_window") or {}).get("avg_view_percentage")
+        b = by_arch.setdefault(arch, {"count": 0, "views": [], "likes": [], "comments": [], "rets": []})
+        b["count"] += 1
+        b["views"].append(vw)
+        b["likes"].append(lk)
+        b["comments"].append(cm)
+        if ret is not None:
+            b["rets"].append(float(ret))
+        try:
+            pub_dt = datetime.fromisoformat(str(v.get("published_at") or "").replace("Z", "+00:00"))
+            age_h = max(1.0, (now_utc - pub_dt).total_seconds() / 3600.0)
+            if age_h <= 24.0 * 7:
+                velocity_rows.append({"id": v.get("youtube_video_id"), "title": title[:65], "arch": arch, "views": vw, "views_per_hr": round(vw / age_h, 1)})
+        except Exception:
+            pass
+
+    arch_rows = []
+    for name, b in by_arch.items():
+        tv = sum(b["views"])
+        arch_rows.append({
+            "archetype": name,
+            "count": b["count"],
+            "avg_views": round(tv / max(1, b["count"]), 1),
+            "median_views": round(median(b["views"]), 1),
+            "avg_retention_pct": round(sum(b["rets"]) / len(b["rets"]), 1) if b["rets"] else None,
+            "total_comments": sum(b["comments"]),
+            "like_rate_pct": round((sum(b["likes"]) / max(1, tv)) * 100.0, 2) if tv else 0.0,
+        })
+    arch_rows.sort(key=lambda x: (x["median_views"], x["avg_views"]), reverse=True)
+    velocity_rows.sort(key=lambda x: x["views_per_hr"], reverse=True)
+
+    ig_with_q = [safe_int(m.get("views")) for m in (ig_media or []) if "?" in str(m.get("caption") or "")]
+    ig_no_q = [safe_int(m.get("views")) for m in (ig_media or []) if "?" not in str(m.get("caption") or "")]
+    return {
+        "by_physics_archetype": arch_rows,
+        "top_7d_velocity": velocity_rows[:5],
+        "ig_question_hook_vs_statement": {
+            "with_question_count": len(ig_with_q),
+            "with_question_avg_views": round(sum(ig_with_q) / len(ig_with_q), 1) if ig_with_q else 0.0,
+            "without_question_count": len(ig_no_q),
+            "without_question_avg_views": round(sum(ig_no_q) / len(ig_no_q), 1) if ig_no_q else 0.0,
+        },
+    }
+
+
 def _compute_platform_health(yt_data, ig_data):
     issues = []
     yt_ok = yt_data.get("status") == "ok"
@@ -1138,6 +1206,7 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
     )
     duration_matrix = _compute_duration_matrix(yt_videos)
     bouncy_features = _compute_bouncy_feature_matrix(yt_videos) if channel_pair == "pair2" else {}
+    pair1_creative = _compute_pair1_creative_matrix(yt_videos, ig_media) if channel_pair == "pair1" else {}
     platform_health = _compute_platform_health(yt_data, ig_data)
 
     yt_compact = {
@@ -1151,6 +1220,7 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
         "ist_posting_time_performance": yt_timing,
         "duration_performance": duration_matrix,
         "bouncy_feature_performance": bouncy_features,
+        "pair1_creative_attribution": pair1_creative,
         "warnings": yt_data.get("warnings"),
         "all_videos": [
             {
@@ -1210,6 +1280,7 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
         "ig_ist_timing": ig_timing,
         "duration_performance": duration_matrix,
         "bouncy_feature_performance": bouncy_features,
+        "pair1_creative_attribution": pair1_creative,
         "platform_health": platform_health,
     }
 

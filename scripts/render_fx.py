@@ -665,6 +665,21 @@ class StudioFrame:
             self.draw_line((48, y1 - 1), (self.w - 48, y1 - 1), c_rgb, thickness=2, glow_boost=0.9 * p)
         self.draw_heading(str(text), subtitle="", y=cy - 34, style="neon", accent_rgb=c_rgb, size=int(58 * (0.85 + 0.15 * p)))
 
+    def apply_camera_shake(self, dx: float = 0.0, dy: float = 0.0, zoom: float = 1.0) -> None:
+        """Applies fast climax micro-shake and subtle impact zoom pulse without black border artifacts."""
+        z = max(1.0, min(1.20, float(zoom)))
+        ox = max(-36.0, min(36.0, float(dx)))
+        oy = max(-36.0, min(36.0, float(dy)))
+        if abs(ox) < 0.25 and abs(oy) < 0.25 and abs(z - 1.0) < 0.002:
+            return
+        cx, cy = self.w * 0.5, self.h * 0.5
+        M = np.array(
+            [[z, 0.0, cx * (1.0 - z) + ox], [0.0, z, cy * (1.0 - z) + oy]],
+            dtype=np.float32,
+        )
+        self.base = cv2.warpAffine(self.base, M, (self.w, self.h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        self.glow = cv2.warpAffine(self.glow, M, (self.w, self.h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0.0, 0.0, 0.0))
+
     def finalize(self, bloom_strength: float = 0.85, bloom_radius: int = 21) -> np.ndarray:
         """Applies fast 2-scale additive Gaussian bloom and converts BGR float32 -> RGB uint8."""
         out = self.base
@@ -696,9 +711,9 @@ _HEADING_CACHE: dict[tuple, tuple] = {}
 class PhysicsWorld2D:
     """
     Rock-solid sub-stepped 2D physics engine with exact non-overlapping ball-ball collisions,
-    ball-peg impacts, ball-segment walls/mazes/funnels/dividers, and rotating slotted rings.
-    Pre-simulate all frames in `init_state(...)`, capture lightweight `world.snapshot()`,
-    and render each frame cleanly via `world.draw_snapshot(frame, snap)`!
+    ball-peg impacts, ball-segment walls/mazes/funnels/dividers, rotating paddles/spinners,
+    and rotating slotted rings. Pre-simulate all frames in `init_state(...)`, capture
+    lightweight `world.snapshot()`, and render each frame cleanly via `world.draw_snapshot(frame, snap)`!
     """
 
     def __init__(
@@ -722,6 +737,7 @@ class PhysicsWorld2D:
         self.pegs: list[dict] = []
         self.segments: list[dict] = []
         self.rings: list[dict] = []
+        self.spinners: list[dict] = []
 
     def add_ball(
         self,
@@ -827,6 +843,37 @@ class PhysicsWorld2D:
         self.rings.append(r)
         return r
 
+    def add_spinner(
+        self,
+        cx: float,
+        cy: float,
+        length: float = 110.0,
+        angle_deg: float = 0.0,
+        angular_vel_deg: float = 95.0,
+        thickness: float = 6.0,
+        color=(56, 189, 248),
+        restitution: float = 0.92,
+        blades: int = 2,
+    ) -> dict:
+        """Adds a rotating rigid paddle/sweeper/gate with tangential impulse transfer on ball hits."""
+        sp = {
+            "cx": float(cx),
+            "cy": float(cy),
+            "half_len": max(12.0, float(length) * 0.5),
+            "angle": float(angle_deg),
+            "omega": float(angular_vel_deg),
+            "thickness": max(2.0, float(thickness)),
+            "half_t": max(1.5, float(thickness) * 0.5),
+            "color": hex_to_rgb(color),
+            "flash_color": (255, 255, 255),
+            "flash": 0.0,
+            "restitution": float(restitution),
+            "blades": max(1, min(6, int(blades))),
+            "alive": True,
+        }
+        self.spinners.append(sp)
+        return sp
+
     def step(
         self,
         dt: float,
@@ -848,12 +895,18 @@ class PhysicsWorld2D:
         for rg in self.rings:
             if rg["flash"] > 0.0:
                 rg["flash"] = max(0.0, rg["flash"] - dt * 5.0)
+        for sp in self.spinners:
+            if sp["flash"] > 0.0:
+                sp["flash"] = max(0.0, sp["flash"] - dt * 5.5)
 
         for _ in range(self.substeps):
-            # Rotate rings
+            # Rotate rings & spinners
             for rg in self.rings:
                 if rg["alive"]:
                     rg["gap_angle"] = (rg["gap_angle"] + rg["omega"] * sub_dt) % 360.0
+            for sp in self.spinners:
+                if sp["alive"]:
+                    sp["angle"] = (sp["angle"] + sp["omega"] * sub_dt) % 360.0
 
             # Integrate balls
             for b in self.balls:
@@ -928,6 +981,61 @@ class PhysicsWorld2D:
                                 s["flash"] = 1.0
                                 events.append({"kind": "segment", "x": cx, "y": cy, "speed": -vn, "ball_idx": bi, "other_idx": si, "color": b["color"]})
                 b["x"], b["y"] = bx, by
+
+            # Ball vs Rotating Spinners / Paddles (with tangential velocity impulse!)
+            if self.spinners:
+                for bi, b in enumerate(self.balls):
+                    if not b["active"]:
+                        continue
+                    bx, by, br = b["x"], b["y"], b["r"]
+                    for spi, sp in enumerate(self.spinners):
+                        if not sp["alive"]:
+                            continue
+                        omega_rad = math.radians(sp["omega"])
+                        blades = sp["blades"]
+                        step_deg = 180.0 / blades if blades == 2 else (360.0 / blades)
+                        n_segs = 1 if blades == 2 else blades
+                        for k in range(n_segs):
+                            ang = math.radians(sp["angle"] + k * step_deg)
+                            ux, uy = math.cos(ang), math.sin(ang)
+                            if blades == 2:
+                                x1 = sp["cx"] - ux * sp["half_len"]
+                                y1 = sp["cy"] - uy * sp["half_len"]
+                                x2 = sp["cx"] + ux * sp["half_len"]
+                                y2 = sp["cy"] + uy * sp["half_len"]
+                            else:
+                                x1, y1 = sp["cx"], sp["cy"]
+                                x2 = sp["cx"] + ux * sp["half_len"]
+                                y2 = sp["cy"] + uy * sp["half_len"]
+                            sx, sy = x2 - x1, y2 - y1
+                            seg_len2 = sx * sx + sy * sy
+                            if seg_len2 < 1e-6:
+                                continue
+                            t = max(0.0, min(1.0, ((bx - x1) * sx + (by - y1) * sy) / seg_len2))
+                            cx, cy = x1 + t * sx, y1 + t * sy
+                            dx, dy = bx - cx, by - cy
+                            min_d = br + sp["half_t"]
+                            d2 = dx * dx + dy * dy
+                            if 1e-6 < d2 < min_d * min_d:
+                                d = math.sqrt(d2)
+                                nx, ny = dx / d, dy / d
+                                overlap = min_d - d
+                                bx += nx * overlap
+                                by += ny * overlap
+                                # Contact point velocity on rotating paddle: v_surf = omega x r
+                                rx, ry = cx - sp["cx"], cy - sp["cy"]
+                                svx, svy = -omega_rad * ry, omega_rad * rx
+                                rvx, rvy = b["vx"] - svx, b["vy"] - svy
+                                vn = rvx * nx + rvy * ny
+                                if vn < 0.0:
+                                    e = min(b["restitution"], sp["restitution"])
+                                    b["vx"] -= (1.0 + e) * vn * nx
+                                    b["vy"] -= (1.0 + e) * vn * ny
+                                    sp["flash"] = 1.0
+                                    sp["flash_color"] = b["color"]
+                                    if -vn > 40.0:
+                                        events.append({"kind": "spinner", "x": cx, "y": cy, "speed": -vn, "ball_idx": bi, "other_idx": spi, "color": b["color"]})
+                    b["x"], b["y"] = bx, by
 
             # Ball vs Rotating Slotted Rings
             for bi, b in enumerate(self.balls):
@@ -1043,20 +1151,36 @@ class PhysicsWorld2D:
         return events
 
     def snapshot(self) -> dict:
-        """Captures a lightweight render snapshot of all balls, flashing pegs, segments & rings."""
+        """Captures a lightweight render snapshot of all balls, flashing pegs, segments, spinners & rings."""
         return {
             "balls": [(b["x"], b["y"], b["r"], b["color"], list(b["trail"])) for b in self.balls if b["active"]],
             "pegs": [(p["x"], p["y"], p["r"], p["color"], p["flash"], p["flash_color"]) for p in self.pegs],
             "segments": [(s["x1"], s["y1"], s["x2"], s["y2"], s["thickness"], s["color"], s["flash"], s["flash_color"]) for s in self.segments],
             "rings": [(rg["cx"], rg["cy"], rg["r"], rg["gap_angle"], rg["gap_size"], rg["color"], rg["thickness"], rg["flash"]) for rg in self.rings if rg["alive"]],
+            "spinners": [(sp["cx"], sp["cy"], sp["half_len"], sp["angle"], sp["thickness"], sp["color"], sp["flash"], sp["flash_color"], sp["blades"]) for sp in self.spinners if sp["alive"]],
         }
 
     @staticmethod
     def draw_snapshot(frame: StudioFrame, snap: dict, orb_glow: float = 0.95, trail_alpha: float = 0.52) -> None:
-        """Renders a snapshot onto a StudioFrame with glowing walls, flashing pegs, rings, trails & orbs."""
+        """Renders a snapshot onto a StudioFrame with glowing walls, spinners, flashing pegs, rings, trails & orbs."""
         for x1, y1, x2, y2, th, col, fl, fcol in snap.get("segments", ()):
             c = lerp_color(col, fcol, fl * 0.85) if fl > 0.02 else col
             frame.draw_line((x1, y1), (x2, y2), c, thickness=max(2, int(round(th))), glow_boost=0.45 + fl * 0.8)
+        for cx, cy, half_len, ang_deg, th, col, fl, fcol, blades in snap.get("spinners", ()):
+            c = lerp_color(col, fcol, fl * 0.85) if fl > 0.02 else col
+            step_deg = 180.0 / blades if blades == 2 else (360.0 / blades)
+            n_segs = 1 if blades == 2 else blades
+            for k in range(n_segs):
+                a = math.radians(ang_deg + k * step_deg)
+                ux, uy = math.cos(a), math.sin(a)
+                if blades == 2:
+                    p1 = (cx - ux * half_len, cy - uy * half_len)
+                    p2 = (cx + ux * half_len, cy + uy * half_len)
+                else:
+                    p1 = (cx, cy)
+                    p2 = (cx + ux * half_len, cy + uy * half_len)
+                frame.draw_line(p1, p2, c, thickness=max(3, int(round(th))), glow_boost=0.75 + fl * 0.75)
+            frame.draw_circle(cx, cy, max(4.0, th * 0.95), c, filled=True, glow_boost=0.9)
         for cx, cy, r, ga, gs, col, th, fl in snap.get("rings", ()):
             c = lerp_color(col, (255, 255, 255), fl * 0.65) if fl > 0.02 else col
             start_d = ga + gs * 0.5
@@ -1068,6 +1192,71 @@ class PhysicsWorld2D:
             if len(trail) >= 2 and trail_alpha > 0.01:
                 frame.draw_trail(trail[:-1], radius=r * 0.88, color_rgb=col, max_alpha=trail_alpha, glow_boost=0.40, shrink=0.52)
             frame.draw_orb(x, y, radius=r, color_rgb=col, alpha=1.0, glow_boost=orb_glow, hot_core=0.55)
+
+
+class ParticleBurstSystem:
+    """
+    Lightweight neon spark / debris emitter for high-dopamine impact bursts, ring shatters & finale reveals.
+    Pre-simulate alongside `PhysicsWorld2D` in `init_state`, store `sparks.snapshot()`, and draw with
+    `ParticleBurstSystem.draw_snapshot(frame, snap)`!
+    """
+
+    def __init__(self, max_particles: int = 360, seed: int = 42):
+        self.max_particles = max(32, min(800, int(max_particles)))
+        self._rng = np.random.default_rng(int(seed))
+        self.particles: list[list] = []  # [x, y, vx, vy, r, color_rgb, age, life, gravity]
+
+    def emit(
+        self,
+        x: float,
+        y: float,
+        color_rgb=(56, 189, 248),
+        count: int = 12,
+        speed_range: tuple[float, float] = (110.0, 420.0),
+        life_sec: float = 0.42,
+        gravity: float = 280.0,
+        radius: float = 3.2,
+    ) -> None:
+        c = hex_to_rgb(color_rgb)
+        n = max(1, min(40, int(count)))
+        lo, hi = float(speed_range[0]), max(float(speed_range[0]) + 1.0, float(speed_range[1]))
+        angles = self._rng.uniform(0.0, 2.0 * math.pi, size=n)
+        speeds = self._rng.uniform(lo, hi, size=n)
+        lives = self._rng.uniform(0.65, 1.15, size=n) * max(0.08, float(life_sec))
+        for ang, spd, lf in zip(angles, speeds, lives):
+            self.particles.append([float(x), float(y), math.cos(ang) * float(spd), math.sin(ang) * float(spd), float(radius), c, 0.0, float(lf), float(gravity)])
+        if len(self.particles) > self.max_particles:
+            self.particles = self.particles[-self.max_particles :]
+
+    def step(self, dt: float) -> None:
+        d = float(dt)
+        drag = max(0.85, 1.0 - 1.8 * d)
+        alive = []
+        for p in self.particles:
+            p[6] += d
+            if p[6] >= p[7]:
+                continue
+            p[3] += p[8] * d
+            p[2] *= drag
+            p[3] *= drag
+            p[0] += p[2] * d
+            p[1] += p[3] * d
+            alive.append(p)
+        self.particles = alive
+
+    def snapshot(self) -> list[tuple]:
+        out = []
+        for x, y, vx, vy, r, col, age, life, _g in self.particles:
+            alpha = max(0.0, 1.0 - age / max(1e-4, life))
+            out.append((x, y, r * (0.45 + 0.55 * alpha), col, alpha))
+        return out
+
+    @staticmethod
+    def draw_snapshot(frame: StudioFrame, snap: list[tuple]) -> None:
+        for x, y, r, col, alpha in snap or ():
+            if alpha <= 0.04:
+                continue
+            frame.draw_orb(x, y, radius=max(1.5, r), color_rgb=col, alpha=alpha, glow_boost=0.85 * alpha, hot_core=0.7)
 
 
 def _load_bold_font(size: int):
@@ -1263,6 +1452,58 @@ class AudioMixer:
         t = np.arange(n, dtype=np.float32) / float(n)
         env = np.sin(np.pi * t) ** 1.6
         sig = smooth * env * max(0.02, min(0.8, float(velocity))) * 0.22
+        p = max(-0.92, min(0.92, float(pan)))
+        self.left[s0 : s0 + n] += sig.astype(np.float32) * math.sqrt(0.5 * (1.0 - p))
+        self.right[s0 : s0 + n] += sig.astype(np.float32) * math.sqrt(0.5 * (1.0 + p))
+
+    def add_chord(
+        self,
+        t_sec: float,
+        freqs_hz,
+        pan: float = 0.0,
+        velocity: float = 0.65,
+        timbre: str = "piano",
+        decay_sec: float = 0.85,
+        strum_sec: float = 0.018,
+    ) -> None:
+        """Plays a lush multi-voice harmonic chord with gentle stereo spread and optional strum."""
+        freqs = [float(f) for f in (freqs_hz or []) if float(f) > 20.0][:6]
+        if not freqs:
+            return
+        per_vel = float(velocity) / math.sqrt(len(freqs))
+        spread = max(1, len(freqs) - 1)
+        for idx, f in enumerate(freqs):
+            voice_pan = max(-0.85, min(0.85, float(pan) + ((idx / spread) - 0.5) * 0.45)) if len(freqs) > 1 else float(pan)
+            self.add_note(
+                t_sec=float(t_sec) + idx * max(0.0, float(strum_sec)),
+                freq_hz=f,
+                pan=voice_pan,
+                velocity=per_vel,
+                timbre=timbre,
+                decay_sec=decay_sec,
+            )
+
+    def add_riser(
+        self,
+        t_start: float,
+        duration: float = 2.0,
+        f_start: float = 180.0,
+        f_end: float = 880.0,
+        volume: float = 0.22,
+        pan: float = 0.0,
+    ) -> None:
+        """Synthesizes a smooth exponential pitch-rising tension sweep for pre-climax build-ups."""
+        s0 = max(0, int(round(float(t_start) * self.sr)))
+        n = min(int(round(max(0.1, min(8.0, float(duration))) * self.sr)), self.n_samples - s0)
+        if n <= 64:
+            return
+        u = np.linspace(0.0, 1.0, n, dtype=np.float64)
+        f0 = max(40.0, min(2000.0, float(f_start)))
+        f1 = max(f0 + 10.0, min(4000.0, float(f_end)))
+        inst_freq = f0 * ((f1 / f0) ** u)
+        phase = 2.0 * np.pi * np.cumsum(inst_freq) / float(self.sr)
+        env = (u ** 1.4) * np.minimum(1.0, (1.0 - u) * 18.0)
+        sig = (np.sin(phase) + 0.35 * np.sin(2.0 * phase)) * env * max(0.01, min(0.55, float(volume))) * 0.24
         p = max(-0.92, min(0.92, float(pan)))
         self.left[s0 : s0 + n] += sig.astype(np.float32) * math.sqrt(0.5 * (1.0 - p))
         self.right[s0 : s0 + n] += sig.astype(np.float32) * math.sqrt(0.5 * (1.0 + p))

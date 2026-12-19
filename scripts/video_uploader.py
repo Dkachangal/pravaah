@@ -205,6 +205,8 @@ except ModuleNotFoundError:
 GENERIC_CAPTION_PATTERNS = (
     r"send\s+this\s+to\s+someone\s+who\s+needs\s+(?:a|their)\s+brain\s+reset[!.\s]*",
     r"needs\s+(?:a|their)\s+brain\s+reset[!.\s]*",
+    r"send\s+this\s+to\s+someone\s+who\s+needs\s+(?:a|their)\s+brain\s+refreshed[!.\s]*",
+    r"send\s+this\s+to\s+someone\s+who\s+loves\s+[^.!?]*[.!?]*\s*",
 )
 
 
@@ -215,14 +217,24 @@ def _scrub_generic_spam(text):
     return re.sub(r"\s{2,}", " ", s).strip()
 
 
+def _extract_and_strip_inline_hashtags(text):
+    """Extracts any inline #hashtags from caption prose and returns (clean_body, extracted_tags)."""
+    s = str(text or "")
+    found = re.findall(r"#[A-Za-z0-9_]+", s)
+    clean = re.sub(r"#[A-Za-z0-9_]+", "", s)
+    clean = re.sub(r"[ \t]{2,}", " ", clean)
+    clean = re.sub(r"\n{3,}", "\n\n", clean).strip(" .|-")
+    return clean, found
+
+
 def _is_weak_caption(text, concept_title):
-    s = _scrub_generic_spam(text)
-    if not s or len(s) < 28:
+    clean, _ = _extract_and_strip_inline_hashtags(_scrub_generic_spam(text))
+    if not clean or len(clean) < 28:
         return True
-    if s.lower() == str(concept_title or "").strip().lower():
+    if clean.lower() == str(concept_title or "").strip().lower():
         return True
     # Weak if no engagement question, challenge, or callout exists
-    has_hook = bool(re.search(r"(\?|comment|guess|pick|predict|watch|catch|rate|team|second|0:|before|which|who|did you|would you)", s, flags=re.I))
+    has_hook = bool(re.search(r"(\?|comment|guess|pick|predict|watch|catch|rate|team|second|0:|before|which|who|did you|would you|tag a friend)", clean, flags=re.I))
     return not has_hook
 
 
@@ -252,7 +264,7 @@ STRICT RULES:
    - `yt_description`: 1-2 short punchy lines + a natural viewer question + clean hashtags.
 3. Instagram Reels (`ig_caption`):
    - Strictly ZERO `#Shorts` or `#Short` anywhere!
-   - Open with a sharp 1-line scroll-stop comment/prediction/timestamp/sound-rating hook tailored to THIS exact visual mechanic (drives real comments & shares), then 6-10 clean niche hashtags on a clean break.
+   - Open with a sharp 1-line scroll-stop comment/prediction/timestamp/sound-rating hook tailored to THIS exact visual mechanic (drives real comments & shares). Put hashtags ONCE at the end (no duplicate hashtag blocks).
 
 Return ONLY valid JSON:
 {{"yt_title": "...", "yt_description": "...", "ig_caption": "..."}}"""
@@ -277,23 +289,30 @@ def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_
     ).strip()
 
     hook = str(prompt_rec.get("on_screen_hook") or prompt_rec.get("screen_heading") or "").strip()
-    raw_caption = str(
-        override_caption
-        or video_rec.get("caption")
-        or prompt_rec.get("caption")
-        or ""
-    ).strip()
-    base_caption = _scrub_generic_spam(raw_caption)
+    stored_caption = str(video_rec.get("caption") or prompt_rec.get("caption") or "").strip()
+    ov_caption = str(override_caption or "").strip()
+
+    # Never let a weaker/generic dispatch override clobber a stronger blueprint comment hook!
+    if ov_caption and stored_caption and _is_weak_caption(ov_caption, concept) and not _is_weak_caption(stored_caption, concept):
+        print("[Uploader] Preserving strong blueprint caption over weaker generic override.", flush=True)
+        chosen_raw_caption = stored_caption
+        used_strong_override = False
+    else:
+        chosen_raw_caption = ov_caption or stored_caption
+        used_strong_override = bool(ov_caption and not _is_weak_caption(ov_caption, concept))
+
+    scrubbed_caption = _scrub_generic_spam(chosen_raw_caption)
+    base_caption, inline_tags = _extract_and_strip_inline_hashtags(scrubbed_caption)
 
     hashtags = normalize_hashtags(
         override_hashtags or video_rec.get("hashtags"),
-        prompt_tags=prompt_rec.get("hashtags"),
+        prompt_tags=(list(prompt_rec.get("hashtags") or []) + inline_tags),
     )
     hashtag_line = " ".join(hashtags)
 
-    # If caption is missing/generic/lacks a comment hook (and caller didn't pass a strong explicit override), upgrade via Gemini
+    # Upgrade weak/generic/spam captions via Gemini when available
     ai_pkg = None
-    if _is_weak_caption(raw_caption, concept) or re.search(r"brain\s+reset", raw_caption, flags=re.I):
+    if _is_weak_caption(chosen_raw_caption, concept) or re.search(r"brain\s+(?:reset|refresh)", chosen_raw_caption, flags=re.I):
         ai_pkg = _synthesize_native_packaging(concept, base_caption, prompt_rec or {}, hashtags, channel_pair)
 
     if ai_pkg and ai_pkg.get("yt_title") and not override_title:
@@ -310,33 +329,40 @@ def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_
     else:
         yt_title = clean_title[:100]
 
-    if ai_pkg and ai_pkg.get("yt_description") and not override_caption:
-        yt_description = _scrub_generic_spam(str(ai_pkg["yt_description"]))[:4900]
+    if ai_pkg and ai_pkg.get("yt_description") and not used_strong_override:
+        yt_body, yt_ai_tags = _extract_and_strip_inline_hashtags(_scrub_generic_spam(str(ai_pkg["yt_description"])))
+        yt_all_tags = normalize_hashtags(yt_ai_tags, prompt_tags=hashtags)
+        yt_description = f"{yt_body}\n\n{' '.join(yt_all_tags)}".strip()[:4900]
     else:
         yt_desc_parts = [clean_title]
-        if base_caption and base_caption.lower() != clean_title.lower():
+        if base_caption and base_caption.lower() != clean_title.lower() and not base_caption.lower().startswith(clean_title.lower()[:32]):
             yt_desc_parts.append(base_caption)
-        if hook and hook.lower() not in clean_title.lower():
+        if hook and hook.lower() not in clean_title.lower() and hook.lower() not in base_caption.lower():
             yt_desc_parts.append(f"Loop focus: {hook}")
         if hashtag_line:
             yt_desc_parts.append(hashtag_line)
         yt_description = "\n\n".join(yt_desc_parts)[:4900]
 
-    # Strip #Shorts / #Short completely from Instagram title, body, and hashtags
-    ig_tags = [t for t in hashtags if t.lower() not in ("#shorts", "#short")][:15]
-    if ai_pkg and ai_pkg.get("ig_caption") and not override_caption:
-        ig_caption = re.sub(r"#shorts?\b", "", _scrub_generic_spam(str(ai_pkg["ig_caption"])), flags=re.IGNORECASE).strip()
-        if ig_tags and "#" not in ig_caption:
-            ig_caption = f"{ig_caption}\n\n" + " ".join(ig_tags[:10])
-        ig_caption = ig_caption[:2150]
+    # Strip #Shorts / #Short completely from Instagram title, body, and hashtags (ZERO duplicate tag blocks or duplicate titles!)
+    ig_tags = [t for t in hashtags if t.lower() not in ("#shorts", "#short")][:12]
+    if ai_pkg and ai_pkg.get("ig_caption") and not used_strong_override:
+        ig_body, ig_ai_tags = _extract_and_strip_inline_hashtags(
+            re.sub(r"#shorts?\b", "", _scrub_generic_spam(str(ai_pkg["ig_caption"])), flags=re.IGNORECASE)
+        )
+        merged_ig_tags = [t for t in normalize_hashtags(ig_ai_tags, prompt_tags=ig_tags) if t.lower() not in ("#shorts", "#short")][:12]
+        ig_caption = (f"{ig_body}\n\n.\n.\n{' '.join(merged_ig_tags)}" if merged_ig_tags else ig_body).strip()[:2150]
     else:
         ig_clean_title = re.sub(r"#shorts?\b", "", clean_title, flags=re.IGNORECASE).strip(" ✨.|-")
         ig_clean_body = re.sub(r"#shorts?\b", "", base_caption, flags=re.IGNORECASE).strip()
-        ig_parts = [f"{ig_clean_title}"]
-        if ig_clean_body and ig_clean_body.lower() != ig_clean_title.lower():
-            ig_parts.append(ig_clean_body)
+        # Avoid repeating the title twice if body already starts with it
+        if ig_clean_body.lower().startswith(ig_clean_title.lower()[:30]):
+            ig_parts = [ig_clean_body]
         else:
-            ig_parts.append("Did you catch the exact climax second? Drop your timestamp below!")
+            ig_parts = [ig_clean_title]
+            if ig_clean_body and ig_clean_body.lower() != ig_clean_title.lower():
+                ig_parts.append(ig_clean_body)
+            else:
+                ig_parts.append("Did you catch the exact climax second? Drop your timestamp below!")
         if ig_tags:
             ig_parts.append(".\n.\n" + " ".join(ig_tags))
         ig_caption = "\n\n".join(ig_parts)[:2150]

@@ -1,0 +1,92 @@
+name: Pravaah Multi-Channel Comment Engager
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Mode: auto, post_first_comment, or reply_comments"
+        required: false
+        default: "auto"
+        type: string
+      channel_pair:
+        description: "Target channel pair (all, pair1, or pair2)"
+        required: false
+        default: "all"
+        type: string
+      max_actions:
+        description: "Max total comments + replies per run (1-8)"
+        required: false
+        default: "5"
+        type: string
+      video_id:
+        description: "Optional specific YouTube video ID"
+        required: false
+        default: ""
+        type: string
+      ig_media_id:
+        description: "Optional specific Instagram media ID"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pravaah-comment-engager
+  cancel-in-progress: false
+
+jobs:
+  engage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install --quiet requests cryptography
+
+      - name: Run Multi-Channel Comment Engager
+        env:
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PRAVAAH_WORKER_URL: ${{ secrets.PRAVAAH_WORKER_URL }}
+          PRAVAAH_CALLBACK_SECRET: ${{ secrets.PRAVAAH_CALLBACK_SECRET }}
+          APP_SECRET: ${{ secrets.APP_SECRET }}
+          PRAVAAH_CHANNELS_JSON: ${{ secrets.PRAVAAH_CHANNELS_JSON }}
+          PAIR1_YT_TOKEN_JSON: ${{ secrets.PAIR1_YT_TOKEN_JSON }}
+          PAIR1_IG_USER_ID: ${{ secrets.PAIR1_IG_USER_ID }}
+          PAIR1_IG_ACCESS_TOKEN: ${{ secrets.PAIR1_IG_ACCESS_TOKEN }}
+          PAIR2_YT_TOKEN_JSON: ${{ secrets.PAIR2_YT_TOKEN_JSON }}
+          PAIR2_YT_CLIENT_ID: ${{ secrets.PAIR2_YT_CLIENT_ID }}
+          PAIR2_YT_CLIENT_SECRET: ${{ secrets.PAIR2_YT_CLIENT_SECRET }}
+          PAIR2_YT_REFRESH_TOKEN: ${{ secrets.PAIR2_YT_REFRESH_TOKEN }}
+          PAIR2_IG_USER_ID: ${{ secrets.PAIR2_IG_USER_ID }}
+          PAIR2_IG_ACCESS_TOKEN: ${{ secrets.PAIR2_IG_ACCESS_TOKEN }}
+          BOUNCY_YT_TOKEN_JSON: ${{ secrets.BOUNCY_YT_TOKEN_JSON }}
+          YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
+          YT_CLIENT_SECRETS_JSON: ${{ secrets.YT_CLIENT_SECRETS_JSON }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_CHANNEL_PAIR: ${{ inputs.channel_pair }}
+          INPUT_MAX_ACTIONS: ${{ inputs.max_actions }}
+          INPUT_VIDEO_ID: ${{ inputs.video_id }}
+          INPUT_IG_MEDIA_ID: ${{ inputs.ig_media_id }}
+        run: python -m scripts.comment_engager
+
+      - name: Upload comment engager report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: comment-engager-output-${{ github.run_id }}
+          path: comment_engager_output.json
+          retention-days: 7
+          if-no-files-found: ignore

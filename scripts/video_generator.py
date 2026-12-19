@@ -162,9 +162,12 @@ RENDER_FX_CHEATSHEET = """EXACT `import render_fx as fx` API REFERENCE (USE ONLY
   * `world.add_peg(x, y, radius=7.0, color=(135,155,200), flash_color=None)`
   * `world.add_segment(x1, y1, x2, y2, thickness=4.0, color=(80,130,210), restitution=0.84)` (maze walls, funnels, ramps, column dividers, floors!)
   * `world.add_ring(cx, cy, radius, gap_angle_deg=0.0, gap_size_deg=48.0, angular_vel_deg=55.0, color="#22d3ee", thickness=4.0, restitution=0.98)` (rotating slotted ring with exact gap escape!)
-  * `events = world.step(dt=1.0/fps, ball_collisions=True, bounds=(22, 195, width-22, height-30))` -> resolves all non-overlapping ball-ball, ball-peg, ball-segment, ball-ring, and wall collisions; returns list of `{"kind": "peg"|"segment"|"ring"|"ring_escape"|"ball"|"wall", "x", "y", "speed", "ball_idx", "other_idx", "color"}`!
+  * `world.add_spinner(cx, cy, length=110.0, angle_deg=0.0, angular_vel_deg=95.0, thickness=6.0, color="#38bdf8", restitution=0.92, blades=2)` (rotating rigid paddle/sweeper/gate with tangential bat impulse!)
+  * `events = world.step(dt=1.0/fps, ball_collisions=True, bounds=(22, 195, width-22, height-30))` -> resolves all non-overlapping ball-ball, ball-peg, ball-segment, ball-spinner, ball-ring, and wall collisions; returns list of `{"kind": "peg"|"segment"|"spinner"|"ring"|"ring_escape"|"ball"|"wall", "x", "y", "speed", "ball_idx", "other_idx", "color"}`!
   * `snap = world.snapshot()` (store in `state["frames"]` during `init_state`!)
-  * `fx.PhysicsWorld2D.draw_snapshot(frame, snap, orb_glow=0.95, trail_alpha=0.52)` (renders all glowing walls, flashing pegs, slotted rings, trails & orbs in 1 fast call!)
+  * `fx.PhysicsWorld2D.draw_snapshot(frame, snap, orb_glow=0.95, trail_alpha=0.52)` (renders all glowing walls, rotating spinners, flashing pegs, slotted rings, trails & orbs in 1 fast call!)
+- NEON SPARK BURSTS (`fx.ParticleBurstSystem` — great for impact sparks, ring shatters & finale explosions!):
+  * `sparks = fx.ParticleBurstSystem(max_particles=360)` -> call `sparks.emit(x, y, color_rgb, count=12, speed_range=(110, 420), life_sec=0.42)` on big hits, `sparks.step(dt)` each frame, store `sparks.snapshot()`, draw via `fx.ParticleBurstSystem.draw_snapshot(frame, spark_snap)`.
 - `frame = fx.StudioFrame(backdrop)` (attributes: `frame.base` float32 BGR canvas, `frame.glow` float32 BGR bloom buffer; aliases `frame.img`/`frame.canvas` -> `frame.base`):
   * COOL MODERN VIRAL HEADINGS & LIVE HUD (NEVER draw boring plain text or ugly gray boxes!):
     - `frame.draw_heading(title, subtitle="", y=42, style="cyber"|"gold"|"fire"|"emerald"|"rainbow"|"neon", accent_rgb=None, size=56)` (vibrant neon gradient display title + dark outline + glowing accent beam + spaced subtitle!)
@@ -184,6 +187,7 @@ RENDER_FX_CHEATSHEET = """EXACT `import render_fx as fx` API REFERENCE (USE ONLY
     - `frame.draw_line(p1, p2, color_rgb, thickness=2, glow_boost=0.55)`
     - `frame.draw_ripple(cx, cy, radius, color_rgb, intensity=0.7)`
     - `frame.draw_rect(x0, y0, x1, y1, color_rgb, filled=True, thickness=2, glow_boost=0.4)`
+    - `frame.apply_camera_shake(dx=0.0, dy=0.0, zoom=1.0)` (optional subtle climax micro-shake / impact zoom right before `finalize()`)
     - `frame.finalize(bloom_strength=0.85, bloom_radius=21)` -> `(height, width, 3)` uint8 RGB!
 - MUSICAL SCALE HELPERS (NOTE SINGULAR vs PLURAL!):
   * `fx.scale_freq(index: int, scale_name="pentatonic", root_midi=60, octaves=3)` -> returns a **SINGLE `float` Hz**!
@@ -191,6 +195,8 @@ RENDER_FX_CHEATSHEET = """EXACT `import render_fx as fx` API REFERENCE (USE ONLY
   * Valid `scale_name`: `"pentatonic"`, `"minor_pentatonic"`, `"major"`, `"minor"`, `"lydian"`, `"dorian"`, `"hirajoshi"`.
 - `mixer = fx.AudioMixer(duration_sec, sample_rate)`:
   * `mixer.add_note(t_sec, freq_hz, pan=-0.9..0.9, velocity=0.75, timbre="marimba"|"crystal"|"kalimba"|"glass"|"harp"|"piano"|"bell"|"thock"|"sub", decay_sec=0.45)`
+  * `mixer.add_chord(t_sec, freqs_hz, pan=0.0, velocity=0.65, timbre="piano", decay_sec=0.85, strum_sec=0.018)` (lush finale/climax chord!)
+  * `mixer.add_riser(t_start, duration, f_start=180.0, f_end=880.0, volume=0.22, pan=0.0)` (smooth pitch-rising tension sweep!)
   * `mixer.add_drone(t_start, duration, freq_hz, volume=0.18, pan=0.0)`
   * `mixer.add_noise_burst(t_sec, duration=0.14, pan=0.0, velocity=0.35)`
   * `mixer.finalize(reverb_mix=0.22)` -> `(N, 2)` float32 stereo audio!"""
