@@ -1294,6 +1294,19 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
         else ("Pair 2 (Bouncy 3D harmonic particle-sheet wave & polyphonic ASMR - @balls.bouncy)" if channel_pair == "pair2" else channel_pair)
     )
 
+    pair_rules = (
+        """PAIR 1 SPECIFIC CONSTRAINTS (@loop.smooth — Cinema-2D v3):
+- Pair 1 uses a 100% FLAT 2D luminous physics/kinetics engine (NEVER prescribe 3D, mobius strips, spheres, or gyroscopes).
+- In `next_trend_analyzer_directive`, align recommendations with Pair 1's Cinema-2D v3 upgrades: 0.2s human curiosity hooks (curiosity/competition/stakes, NEVER textbook jargon), musical melody-synced bounce audio, escalating visual mechanics (growth/speed boost/shockwaves/velocity ribbons), and peak-retention durations backed by `duration_performance`.
+- Never recommend static/slow loops or generic spam captions ("brain reset", "send this to someone")."""
+        if channel_pair == "pair1"
+        else """PAIR 2 SPECIFIC CONSTRAINTS (@balls.bouncy — EXTENDED UNIQUENESS LAW):
+- Pair 2 has 18 visual themes (`classic`, `neon-night`, `synthwave`, `candy`, `ocean`, `galaxy`, `sunset`, `forest`, `lava`, `ice`, `gold`, `pastel`, `monochrome`, `cyberpunk`, `aurora-ice`, `volcanic`, `emerald-matrix`, `vapor-sunset`), 33+ shapes + custom polygons, and 20 sound materials.
+- NON-NEGOTIABLE UNIQUENESS RULE: A theme MUST NOT repeat within 10 videos and a shape MUST NOT repeat within 15 videos (ZERO on-screen text ever).
+- NEVER write restrictive directives like "use ONLY neon-night or galaxy themes" or "use ONLY circle or star shapes" — that violates the uniqueness firewall!
+- Instead, extract TRANSFERABLE winning traits (e.g., high-contrast dark luminous palettes, crisp harmonic marimba/crystal/bell/kalimba acoustics, optimal duration bracket, dynamic bounce/cloth pacing, prime IST windows) and direct Brain to apply those traits across FRESH, UNUSED themes and non-repeating shapes/custom polygons."""
+    )
+
     prompt = f"""
 You are Pravaah's Chief Viral Growth Scientist. You are BRUTALLY honest, obsessed with making channels go viral, and strictly grounded in data.
 Analyze the COMPLETE YouTube and Instagram performance dataset below for "{pair_label}", including the pre-computed IST posting-time windows, duration brackets, and feature matrices.
@@ -1309,11 +1322,13 @@ INSTAGRAM COMPLETE DATASET (with IST timing matrix):
 PLATFORM HEALTH DIAGNOSTICS:
 {json.dumps(deterministic_matrices["platform_health"], ensure_ascii=False)}
 
+{pair_rules}
+
 STRICT TRUTHFULNESS & ANTI-HALLUCINATION RULES:
 1. Every single number you cite MUST come verbatim from `computed_summary`, `ist_posting_time_performance`, `duration_performance`, `bouncy_feature_performance`, `channel`/`account`, or `all_videos`/`all_media` above. NEVER invent, estimate, or round up numbers.
 2. If `status` is `missing_credentials` or `failed`, or if `retention_data_available` is `false`, or if IG views=0 due to permissions, state that explicitly and honestly.
 3. Explicitly analyze:
-   - WHAT CONTENT WORKED BEST & WHY (visual hook, theme, shape, sound, material, duration, title packaging)
+   - WHAT CONTENT WORKED BEST & WHY (transferable visual contrast/energy, pacing, audio resonance, duration, title packaging)
    - WHAT FLOPPED & MUST BE KILLED IMMEDIATELY
    - WHAT IST POSTING TIMES WORKED BEST vs WORST (cite exact IST windows & median/avg views!)
    - WHAT NEW HYPOTHESES / EXPERIMENTS TO TEST NEXT (keeping 100% uniqueness — zero repetition!)
@@ -1333,10 +1348,10 @@ Return ONLY valid JSON matching this exact schema:
       "actionable_fix": "Concrete tweak for future videos"
     }}
   ],
-  "winning_formulas": ["Specific proven visual + audio + hook + timing patterns backed by numbers"],
+  "winning_formulas": ["Specific proven visual + audio + hook + timing patterns backed by numbers (transferable traits, never locking Pair 2 to 1-2 themes/shapes)"],
   "kill_list": ["Specific visual styles, themes, durations, or posting habits proven weak — STOP immediately"],
   "creative_experiments": ["2-3 concrete, totally fresh viral experiments to run next (zero similarity to past flops or repeats)"],
-  "next_trend_analyzer_directive": "One dense, concrete creative + audio + hook + duration directive for upcoming content generation",
+  "next_trend_analyzer_directive": "One dense, concrete creative + audio + hook + duration directive for upcoming content generation that strictly honors Pair 1 Cinema-2D v3 or Pair 2 10-theme/15-shape uniqueness",
   "whatsapp_brief_for_dk": "3-4 crisp, candid human sentences with exact verified numbers, best IST timing insight, and the next strategic pivot for DK"
 }}
 """
