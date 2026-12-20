@@ -435,11 +435,30 @@ def main():
         eng_state = state.get("engagement_state") or {}
         commented_ids = set(eng_state.get("commented_ids") or [])
         replied_ids = set(eng_state.get("replied_ids") or [])
+        prev_blocked = eng_state.get("write_blocked") if isinstance(eng_state.get("write_blocked"), dict) else {}
         pairs = ["pair1", "pair2"] if args.channel_pair.lower() == "all" else [args.channel_pair.lower()]
+
+        def _is_scope_blocked(plat_key):
+            rec = prev_blocked.get(plat_key)
+            if not isinstance(rec, dict) or not rec.get("at_utc"):
+                return False
+            try:
+                dt = datetime.fromisoformat(str(rec["at_utc"]).replace("Z", "+00:00"))
+                return (datetime.now(timezone.utc) - dt) < timedelta(days=7)
+            except Exception:
+                return False
+
+        def _extract_scope_block(warnings_list):
+            for w in warnings_list or []:
+                if re.search(r"(401|403|scope|permission|oauth|force-ssl|#10|#200|missing OAuth|missing IG)", str(w), flags=re.I):
+                    return str(w)[:180]
+            return ""
 
         engine = GeminiEngine()
         budget = {"left": max_actions}
         all_first, all_replies, all_cids, all_rids, all_warnings = [], [], [], [], []
+        blocked_platforms = {}
+        platform_stats = {}
 
         for pair in pairs:
             if budget["left"] <= 0:
@@ -450,12 +469,28 @@ def main():
                 explicit_yt_id=args.video_id if len(pairs) == 1 else "",
                 explicit_ig_id=args.ig_media_id if len(pairs) == 1 else "",
             )
-            f1, r1, c1, ri1, w1 = engage_youtube(pair, yt_targets, commented_ids, replied_ids, engine, mode, budget)
-            all_first.extend(f1); all_replies.extend(r1); all_cids.extend(c1); all_rids.extend(ri1); all_warnings.extend(w1)
+            yt_key = f"{pair}_yt"
+            if _is_scope_blocked(yt_key) and not args.video_id:
+                platform_stats[yt_key] = {"first": 0, "replies": 0, "skipped_blocked": True}
+            else:
+                f1, r1, c1, ri1, w1 = engage_youtube(pair, yt_targets, commented_ids, replied_ids, engine, mode, budget)
+                all_first.extend(f1); all_replies.extend(r1); all_cids.extend(c1); all_rids.extend(ri1); all_warnings.extend(w1)
+                blk1 = _extract_scope_block(w1)
+                if blk1 and not (f1 or r1):
+                    blocked_platforms[yt_key] = blk1
+                platform_stats[yt_key] = {"first": len(f1), "replies": len(r1), "blocked": bool(blk1 and not (f1 or r1))}
 
+            ig_key = f"{pair}_ig"
             if budget["left"] > 0:
-                f2, r2, c2, ri2, w2 = engage_instagram(pair, ig_targets, commented_ids, replied_ids, engine, mode, budget)
-                all_first.extend(f2); all_replies.extend(r2); all_cids.extend(c2); all_rids.extend(ri2); all_warnings.extend(w2)
+                if _is_scope_blocked(ig_key) and not args.ig_media_id:
+                    platform_stats[ig_key] = {"first": 0, "replies": 0, "skipped_blocked": True}
+                else:
+                    f2, r2, c2, ri2, w2 = engage_instagram(pair, ig_targets, commented_ids, replied_ids, engine, mode, budget)
+                    all_first.extend(f2); all_replies.extend(r2); all_cids.extend(c2); all_rids.extend(ri2); all_warnings.extend(w2)
+                    blk2 = _extract_scope_block(w2)
+                    if blk2 and not (f2 or r2):
+                        blocked_platforms[ig_key] = blk2
+                    platform_stats[ig_key] = {"first": len(f2), "replies": len(r2), "blocked": bool(blk2 and not (f2 or r2))}
 
         result = {
             "mode": mode,
@@ -465,6 +500,8 @@ def main():
             "newly_commented_ids": list(dict.fromkeys(all_cids)),
             "newly_replied_ids": list(dict.fromkeys(all_rids)),
             "scope_warnings": all_warnings[:8],
+            "blocked_platforms": blocked_platforms,
+            "platform_stats": platform_stats,
             "ran_at_utc": datetime.now(timezone.utc).isoformat(),
         }
         with open("comment_engager_output.json", "w", encoding="utf-8") as fh:
@@ -475,7 +512,7 @@ def main():
             "channel_pair": args.channel_pair,
             "data": result,
         })
-        print(f"[CommentEngager] Done: {len(all_first)} first comment(s), {len(all_replies)} reply(ies), {len(all_warnings)} warning(s).", flush=True)
+        print(f"[CommentEngager] Done: {len(all_first)} first comment(s), {len(all_replies)} reply(ies), {len(all_warnings)} warning(s), blocked={list(blocked_platforms.keys())}.", flush=True)
 
     except Exception as err:
         err_msg = f"comment_engager failed: {err}"

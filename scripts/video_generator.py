@@ -158,24 +158,28 @@ RENDER_FX_CHEATSHEET = """EXACT `import render_fx as fx` API REFERENCE (USE ONLY
 - `fx.spectrum_color(t, s=0.88, v=1.0, hue_start=0.52, hue_span=0.85)` / `fx.hsv_to_rgb(h, s, v)` / `fx.lerp_color(c1, c2, t)` -> `(R, G, B)`
 - BUILT-IN ZERO-OVERLAP 2D PHYSICS ENGINE (`fx.PhysicsWorld2D` — USE THIS FOR ANY BALLS/RACES/MAZES/PLINKO/RINGS/BINS SO BALLS NEVER OVERLAP OR TUNNEL THROUGH WALLS!):
   * `world = fx.PhysicsWorld2D(width=720, height=1280, gravity=920.0, restitution=0.84, damping=0.9992, substeps=4)`
-  * `world.add_ball(x, y, vx=0.0, vy=0.0, radius=13.0, color="#22d3ee", team="CYAN", trail_len=12)` -> ball dict (`b["x"], b["y"], b["vx"], b["vy"], b["r"], b["team"], b["active"]`)
+  * `world.add_ball(x, y, vx=0.0, vy=0.0, radius=13.0, color="#22d3ee", team="CYAN", trail_len=14, grow_on_bounce=0.0, speed_boost_on_bounce=1.0, max_radius=92.0)` -> ball dict (`b["x"], b["y"], b["vx"], b["vy"], b["r"], b["team"], b["active"]`; set `grow_on_bounce=1.2` or `speed_boost_on_bounce=1.03` for escalating viral physics!)
   * `world.add_peg(x, y, radius=7.0, color=(135,155,200), flash_color=None)`
   * `world.add_segment(x1, y1, x2, y2, thickness=4.0, color=(80,130,210), restitution=0.84)` (maze walls, funnels, ramps, column dividers, floors!)
   * `world.add_ring(cx, cy, radius, gap_angle_deg=0.0, gap_size_deg=48.0, angular_vel_deg=55.0, color="#22d3ee", thickness=4.0, restitution=0.98)` (rotating slotted ring with exact gap escape!)
   * `world.add_spinner(cx, cy, length=110.0, angle_deg=0.0, angular_vel_deg=95.0, thickness=6.0, color="#38bdf8", restitution=0.92, blades=2)` (rotating rigid paddle/sweeper/gate with tangential bat impulse!)
+  * `world.spawn_shockwave(x, y, color="#22d3ee", max_radius=95.0, life_sec=0.35)` (queues expanding neon shockwave rendered automatically by `draw_snapshot`; ring escapes & fast hits auto-trigger shockwaves!)
   * `events = world.step(dt=1.0/fps, ball_collisions=True, bounds=(22, 195, width-22, height-30))` -> resolves all non-overlapping ball-ball, ball-peg, ball-segment, ball-spinner, ball-ring, and wall collisions; returns list of `{"kind": "peg"|"segment"|"spinner"|"ring"|"ring_escape"|"ball"|"wall", "x", "y", "speed", "ball_idx", "other_idx", "color"}`!
   * `snap = world.snapshot()` (store in `state["frames"]` during `init_state`!)
-  * `fx.PhysicsWorld2D.draw_snapshot(frame, snap, orb_glow=0.95, trail_alpha=0.52)` (renders all glowing walls, rotating spinners, flashing pegs, slotted rings, trails & orbs in 1 fast call!)
+  * `fx.PhysicsWorld2D.draw_snapshot(frame, snap, orb_glow=0.95, trail_alpha=0.62)` (renders all glowing walls, rotating spinners, shockwaves, flashing pegs, slotted rings, continuous velocity ribbons & orbs in 1 fast call!)
 - NEON SPARK BURSTS (`fx.ParticleBurstSystem` — great for impact sparks, ring shatters & finale explosions!):
   * `sparks = fx.ParticleBurstSystem(max_particles=360)` -> call `sparks.emit(x, y, color_rgb, count=12, speed_range=(110, 420), life_sec=0.42)` on big hits, `sparks.step(dt)` each frame, store `sparks.snapshot()`, draw via `fx.ParticleBurstSystem.draw_snapshot(frame, spark_snap)`.
 - `frame = fx.StudioFrame(backdrop)` (attributes: `frame.base` float32 BGR canvas, `frame.glow` float32 BGR bloom buffer; aliases `frame.img`/`frame.canvas` -> `frame.base`):
   * COOL MODERN VIRAL HEADINGS & LIVE HUD (NEVER draw boring plain text or ugly gray boxes!):
     - `frame.draw_heading(title, subtitle="", y=42, style="cyber"|"gold"|"fire"|"emerald"|"rainbow"|"neon", accent_rgb=None, size=56)` (vibrant neon gradient display title + dark outline + glowing accent beam + spaced subtitle!)
     - `frame.draw_scoreboard([("CYAN", 14, "#22d3ee"), ("PINK", 19, "#f43f5e"), ...], y=148)` (sleek glowing team dots, live counts & animated mini progress bars!)
+    - `frame.draw_progress_arc(cx, cy, radius=46, progress=0.65, color_rgb="#22d3ee", label="RINGS", value_text="8/12", thickness=7)` (sleek Apple-Watch-style glowing circular meter!)
     - `frame.draw_winner_banner("PINK WINS!", color_rgb="#f43f5e", y=600, progress=1.0)` (dramatic glowing finale reveal!)
     - `frame.draw_counter(text, y=82, font_size=46, color_rgb=(245,248,255))` (sleek minimalist single live counter)
   * 2D LUMINOUS PRIMITIVES:
     - `frame.draw_orb(x, y, radius, color_rgb, alpha=1.0, glow_boost=0.95, hot_core=0.55)`
+    - `frame.draw_velocity_ribbon(points_list, max_radius=12.0, color_rgb="#22d3ee", tip_color_rgb=None, max_alpha=0.72, glow_boost=0.68)` (continuous tapered glowing comet ribbon — no dotted gaps!)
+    - `frame.draw_shockwave(cx, cy, radius, color_rgb="#22d3ee", progress=0.35, thickness=4)` (dual-ring white-hot impact shockwave!)
     - `frame.draw_trail(points_list, radius, color_rgb, max_alpha=0.62, glow_boost=0.45, shrink=0.45)`
     - `frame.draw_peg(x, y, radius, base_rgb=(145,160,200), flash=0.0, flash_rgb=(255,255,255))`
     - `frame.draw_ring(cx, cy, radius, color_rgb, thickness=3, glow_boost=0.75, start_deg=0.0, end_deg=360.0)`
@@ -189,11 +193,12 @@ RENDER_FX_CHEATSHEET = """EXACT `import render_fx as fx` API REFERENCE (USE ONLY
     - `frame.draw_rect(x0, y0, x1, y1, color_rgb, filled=True, thickness=2, glow_boost=0.4)`
     - `frame.apply_camera_shake(dx=0.0, dy=0.0, zoom=1.0)` (optional subtle climax micro-shake / impact zoom right before `finalize()`)
     - `frame.finalize(bloom_strength=0.85, bloom_radius=21)` -> `(height, width, 3)` uint8 RGB!
-- MUSICAL SCALE HELPERS (NOTE SINGULAR vs PLURAL!):
+- MUSICAL SCALE & MELODY SEQUENCER HELPERS:
   * `fx.scale_freq(index: int, scale_name="pentatonic", root_midi=60, octaves=3)` -> returns a **SINGLE `float` Hz**!
   * `fx.scale_freqs(count=16, scale_name="pentatonic", root_midi=60, octaves=3)` -> returns a **`list[float]`** of `count` frequencies!
   * Valid `scale_name`: `"pentatonic"`, `"minor_pentatonic"`, `"major"`, `"minor"`, `"lydian"`, `"dorian"`, `"hirajoshi"`.
 - `mixer = fx.AudioMixer(duration_sec, sample_rate)`:
+  * `mixer.play_melody_note(t_sec, step_idx, motif="euphoria"|"tension_climb"|"cyber_pulse"|"royal_chimes"|"dream_cascade"|"boss_drop", root_midi=60, pan=0.0, velocity=0.76, timbre="marimba", decay_sec=0.48, add_bass_every=8)` -> **PREFERRED!** Advances a catchy harmonic melody on every bounce with warm sub-bass anchor!
   * `mixer.add_note(t_sec, freq_hz, pan=-0.9..0.9, velocity=0.75, timbre="marimba"|"crystal"|"kalimba"|"glass"|"harp"|"piano"|"bell"|"thock"|"sub", decay_sec=0.45)`
   * `mixer.add_chord(t_sec, freqs_hz, pan=0.0, velocity=0.65, timbre="piano", decay_sec=0.85, strum_sec=0.018)` (lush finale/climax chord!)
   * `mixer.add_riser(t_start, duration, f_start=180.0, f_end=880.0, volume=0.22, pan=0.0)` (smooth pitch-rising tension sweep!)
@@ -312,18 +317,18 @@ def _run_vision_director_qa(engine, mod, state, duration_sec, target_prompt):
             mod.render_frame(0.90, duration_sec * 0.90, WIDTH, HEIGHT, state),
         ]
         sheet_b64 = _build_contact_sheet_b64(key_frames)
-        qa_prompt = f"""You are a ruthless Viral Short-Form Creative Director reviewing a 3-panel contact sheet (LEFT: 5% Hook, MIDDLE: 50% Mid, RIGHT: 90% Climax) of a 9:16 flat-2D physics/pattern Short BEFORE it uploads.
+        qa_prompt = f"""You are a ruthless 10M-View Viral Short-Form Creative Director reviewing a 3-panel contact sheet (LEFT: 5% Hook, MIDDLE: 50% Mid, RIGHT: 90% Climax) of a 9:16 flat-2D physics/pattern Short BEFORE it uploads.
 CONCEPT: {concept}
 EXPECTED HEADING: {heading or "(none)"}
 
 Score 0-10 strictly on:
-1. Instant 0.5s scroll-stop visual pop & vibrant neon contrast (not dark/muddy/empty)
-2. Typography/HUD legibility (if heading/scoreboard exists, it must NOT clip off edges or overlap gameplay/balls!)
-3. Full-frame 9:16 stage utilization (fills 70%+ vertically; not a tiny isolated blob)
-4. Clear visual progression from Hook -> Mid -> Climax & zero broken artifacts/overlapping balls
+1. 0.2-second scroll-stop factor: cinema-grade luminous neon contrast, velocity ribbons/glow, immediately readable visual bet (NOT dark/muddy/bland OpenCV shapes!)
+2. Typography/HUD legibility: if heading/scoreboard/progress-arc exists, it must NOT clip off edges or overlap balls/action!
+3. Full-frame 9:16 composition: active gameplay/pattern fills 72%+ vertically (zero giant dead black margins)
+4. Unmistakable visual escalation & climax payoff from Hook -> Mid -> Climax with zero overlapping balls or broken artifacts
 
 Return ONLY valid JSON:
-{{"score": 8, "pass": true, "critique": "1 concise sentence", "fix": "exact concrete Python code fix if score < 7, else empty string"}}"""
+{{"score": 8, "pass": true, "critique": "1 concise sentence", "fix": "exact concrete Python code fix if score < 7.5, else empty string"}}"""
         verdict = engine.generate_vision_json(
             qa_prompt,
             inline_images=[("image/jpeg", sheet_b64)],
@@ -333,7 +338,7 @@ Return ONLY valid JSON:
         score = float(verdict.get("score", 8))
         critique = str(verdict.get("critique") or "").strip()[:240]
         fix = str(verdict.get("fix") or "").strip()[:300]
-        passed = bool(verdict.get("pass", score >= 7.0)) and score >= 7.0
+        passed = bool(verdict.get("pass", score >= 7.5)) and score >= 7.5
         print(f"[VideoGen Vision QA] score={score:.1f}/10 pass={passed} | {critique}", flush=True)
         return passed, score, critique, fix
     except Exception as vis_err:
@@ -346,7 +351,7 @@ def generate_bespoke_scene_with_self_heal(engine, target_prompt, insight_context
     """Asks Gemini to write bespoke 60 FPS studio visual + musical DSP audio code in clean fenced Python, then tests and auto-repairs up to 5x."""
     base_prompt = f"""
 You are a Master Viral Short-Form Procedural Animation Engineer, 2D Physics Designer, and Musical ASMR Sound Architect.
-Write a complete, self-contained, ULTRA-SATISFYING Python module that renders a **720x1280 (9:16 vertical), {FPS} FPS, {duration_sec}-second** luminous 2D physics / harmonic pattern video AND synchronized musical stereo audio for this exact creative blueprint:
+Write a complete, self-contained, ULTRA-SATISFYING Python module that renders a **720x1280 (9:16 vertical), {FPS} FPS, {duration_sec}-second** Cinema-2D physics / harmonic pattern video AND bounce-synced viral melody audio for this exact creative blueprint:
 
 CREATIVE BLUEPRINT:
 {json.dumps(target_prompt, ensure_ascii=False, indent=2)}
@@ -357,15 +362,15 @@ BRAIN'S SELF-LEARNED CREATIVE RULES (obey strictly):
 CHANNEL INSIGHTS & WINNING PATTERNS TO HONOR:
 {json.dumps(insight_context, ensure_ascii=False)[:1800]}
 
-AESTHETIC & ENGINEERING LAWS (WHY THESE FLAT 2D VIDEOS GO VIRAL):
-1. **100% PURE FLAT 2D ONLY — STRICTLY ZERO FAKE 3D!** NEVER write 3D projection matrices, z-coordinates, fake 3D toruses, gyroscopes, extruded 3D crystals, or perspective cameras! Even if the blueprint mentions anything 3D-sounding, ALWAYS execute it as a razor-sharp, full-frame **FLAT 2D** physics simulation or harmonic pattern!
-2. **USE `fx.PhysicsWorld2D` FOR ALL PHYSICS/BALLS/MAZES/RINGS/BINS**: Never write buggy ad-hoc collision loops where balls overlap or clip through walls! `fx.PhysicsWorld2D` gives you exact zero-overlap ball-ball separation, glowing flashing pegs, maze/funnel/column segments, and rotating slotted rings out of the box!
-3. **FULL-FRAME 9:16 VERTICAL COMPOSITION**: Fill 75-85% of the 720x1280 stage! Put cool heading/scoreboard at `y=42..185`, and span your active 2D playfield/pattern from `x=24..696` and `y=200..1225` (NEVER a tiny floating shape in the middle with huge dead black margins!).
-4. **COOL MODERN VIRAL HEADINGS**: If the blueprint has a `screen_heading` (or a natural competition/challenge hook like `"WHO WILL WIN?"`, `"CAN IT ESCAPE?"`, `"WAIT FOR THE SYNC"`), render it using `frame.draw_heading(title, subtitle, y=42, style="cyber"|"gold"|"fire"|"emerald"|"rainbow")` — and for team/column races, add `frame.draw_scoreboard(...)` + a dramatic `frame.draw_winner_banner(...)` in the final 2 seconds! If the blueprint has `screen_heading: ""`, keep it clean full-bleed visuals (or sleek `frame.draw_counter(...)` when counting).
-5. **INSTANT HOOK + REAL PROGRESSION + ADDICTIVE MUSICAL AUDIO**:
+AESTHETIC & ENGINEERING LAWS (WHY THESE CINEMA-2D VIDEOS GO 10M+ VIRAL):
+1. **100% PURE FLAT 2D ONLY — STRICTLY ZERO FAKE 3D!** NEVER write 3D projection matrices, z-coordinates, fake 3D toruses, gyroscopes, extruded 3D crystals, or perspective cameras! Execute every concept as a razor-sharp, full-frame **Cinema-2D** physics simulation or harmonic kinetic art piece!
+2. **USE `fx.PhysicsWorld2D` + `fx.ParticleBurstSystem` FOR DOPAMINE KINETICS**: Never write buggy ad-hoc collision loops where balls overlap or clip walls! `PhysicsWorld2D` gives you zero-overlap ball-ball separation, opt-in `grow_on_bounce` / `speed_boost_on_bounce`, rotating paddles (`add_spinner`), flashing pegs, maze/funnel/column walls, rotating slotted rings, automatic impact shockwaves (`draw_shockwave`), and continuous glowing comet ribbons (`draw_velocity_ribbon`) out of the box! Emit neon sparks via `ParticleBurstSystem` on big hits/escapes and trigger a subtle climax `frame.apply_camera_shake(dx, dy, zoom=1.03)` on breakthroughs/finale!
+3. **FULL-FRAME 9:16 VERTICAL COMPOSITION**: Fill 75-85% of the 720x1280 stage! Put cool heading/scoreboard at `y=42..185`, optional sleek live meter (`frame.draw_progress_arc`) in a clean corner/header, and span your active 2D playfield/pattern from `x=24..696` and `y=200..1225` (NEVER a tiny floating shape with dead black margins!).
+4. **0.2s SCROLL-STOP HEADINGS & LIVE STAKES**: Render the blueprint's punchy `screen_heading` via `frame.draw_heading(title, subtitle, y=42, style="cyber"|"gold"|"fire"|"emerald"|"rainbow")`, add `frame.draw_scoreboard(...)` for races or `frame.draw_progress_arc(...)` for escalating speed/size/ring countdowns, and trigger `frame.draw_winner_banner(...)` in the final 2 seconds when there is a winner/breakthrough!
+5. **ADDICTIVE BOUNCE-SYNCED MELODY AUDIO (SOUND-ON REWATCH ENGINE!)**:
    - Frame 0 (`u=0`) MUST ALREADY have bright luminous motion & elements in action (peak brightness >= 150!).
-   - Every 2-3 seconds must show clear visual escalation (balls racing, columns filling, rings breaking, waves aligning, scores changing).
-   - Every collision/bounce/peg/ring/turning-point triggers a crisp stereo-panned musical note via `fx.AudioMixer` + `fx.scale_freq` (cap at <= 1200 notes so audio stays ultra-clean and musical!).
+   - Every 2-3 seconds must visibly escalate (balls growing/accelerating, rings shattering with shockwaves, spinners accelerating, columns racing) into a jaw-dropping finale!
+   - Use **`mixer.play_melody_note(t_sec, step_idx, motif=..., root_midi=60, pan=..., velocity=..., timbre=..., add_bass_every=8)`** so EVERY bounce/collision advances a real catchy harmonic melody with sub-bass anchor (NEVER dull random pings!), add a smooth `mixer.add_riser(...)` into the climax, and finish with a lush `mixer.add_chord(...)` on the finale breakthrough (cap at <= 1200 notes)!
 
 {RENDER_FX_CHEATSHEET}
 
@@ -575,12 +580,16 @@ def main():
             "-pix_fmt", "yuv420p",
             "-fps_mode", "cfr",
             "-r", str(FPS),
-            "-g", str(FPS * 2),
-            "-keyint_min", str(FPS * 2),
+            "-g", str(FPS),
+            "-keyint_min", str(FPS),
             "-sc_threshold", "0",
+            "-bf", "2",
+            "-refs", "3",
             "-video_track_timescale", "60000",
-            "-crf", "17",
-            "-preset", "fast",
+            "-crf", "19",
+            "-maxrate", "4800k",
+            "-bufsize", "9600k",
+            "-preset", "medium",
             "-colorspace", "bt709",
             "-color_primaries", "bt709",
             "-color_trc", "bt709",
@@ -617,7 +626,9 @@ def main():
             "-i", wav_path,
             "-c:v", "copy",
             "-c:a", "aac",
-            "-b:a", "192k",
+            "-ar", "48000",
+            "-ac", "2",
+            "-b:a", "128k",
             "-shortest",
             "-video_track_timescale", "60000",
             "-movflags", "+faststart",

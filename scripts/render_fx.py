@@ -305,6 +305,106 @@ class StudioFrame:
         ir = int(round(radius))
         cv2.circle(self.glow, ic, ir, rgb_to_bgr_f(color_rgb, a * 0.9), 2, lineType=cv2.LINE_AA)
 
+    def draw_velocity_ribbon(
+        self,
+        points: list[tuple[float, float]],
+        max_radius: float = 12.0,
+        color_rgb=(56, 189, 248),
+        tip_color_rgb=None,
+        max_alpha: float = 0.72,
+        glow_boost: float = 0.68,
+    ) -> None:
+        """Draws a continuous tapered glowing comet ribbon (no dotted gaps even at high velocity)."""
+        n = len(points)
+        if n < 2:
+            return
+        c_tail = hex_to_rgb(color_rgb)
+        c_tip = hex_to_rgb(tip_color_rgb) if tip_color_rgb else lerp_color(c_tail, (255, 255, 255), 0.35)
+        for i in range(n - 1):
+            p1, p2 = points[i], points[i + 1]
+            # Skip huge teleport discontinuities
+            if (p2[0] - p1[0]) ** 2 + (p2[1] - p1[1]) ** 2 > 14000.0:
+                continue
+            frac = (i + 1) / float(n - 1)
+            fade = max_alpha * (frac ** 1.65)
+            th = max(1, int(round(max_radius * 1.45 * (0.18 + 0.82 * frac))))
+            seg_col = lerp_color(c_tail, c_tip, frac * 0.65)
+            pt1 = (int(round(p1[0])), int(round(p1[1])))
+            pt2 = (int(round(p2[0])), int(round(p2[1])))
+            cv2.line(self.glow, pt1, pt2, rgb_to_bgr_f(seg_col, fade * glow_boost), th + 3, lineType=cv2.LINE_AA)
+            cv2.line(self.base, pt1, pt2, rgb_to_bgr_f(seg_col, fade * 0.85), max(1, int(round(th * 0.65))), lineType=cv2.LINE_AA)
+
+    def draw_shockwave(
+        self,
+        cx: float,
+        cy: float,
+        radius: float,
+        color_rgb=(56, 189, 248),
+        progress: float = 0.35,
+        thickness: int = 4,
+    ) -> None:
+        """Draws a dramatic dual-ring neon impact shockwave (outer chromatic halo + white-hot inner edge)."""
+        p = max(0.0, min(1.0, float(progress)))
+        fade = (1.0 - p) ** 1.35
+        if fade <= 0.03 or radius < 3.0:
+            return
+        c = hex_to_rgb(color_rgb)
+        ic = (int(round(cx)), int(round(cy)))
+        ir = max(2, int(round(radius)))
+        th = max(1, int(round(thickness * (0.45 + 0.55 * fade))))
+        cv2.circle(self.glow, ic, ir, rgb_to_bgr_f(c, fade * 1.15), th + 4, lineType=cv2.LINE_AA)
+        cv2.circle(self.base, ic, ir, rgb_to_bgr_f(lerp_color(c, (255, 255, 255), 0.55 * fade), fade), th, lineType=cv2.LINE_AA)
+
+    def draw_progress_arc(
+        self,
+        cx: float,
+        cy: float,
+        radius: float,
+        progress: float,
+        color_rgb=(56, 189, 248),
+        label: str = "",
+        value_text: str = "",
+        thickness: int = 7,
+    ) -> None:
+        """Draws a sleek glowing circular meter (e.g., SPEED / RINGS / SIZE / SYNC %) with clean center readout."""
+        p = max(0.0, min(1.0, float(progress)))
+        c = hex_to_rgb(color_rgb)
+        ic = (int(round(cx)), int(round(cy)))
+        ir = max(14, int(round(radius)))
+        th = max(2, int(thickness))
+        # Subtle dark track ring
+        cv2.circle(self.base, ic, ir, rgb_to_bgr_f((40, 52, 78), 0.7), th, lineType=cv2.LINE_AA)
+        if p > 0.005:
+            end_deg = -90.0 + 360.0 * p
+            cv2.ellipse(self.glow, ic, (ir, ir), 0.0, -90.0, end_deg, rgb_to_bgr_f(c, 0.95), th + 3, lineType=cv2.LINE_AA)
+            cv2.ellipse(self.base, ic, (ir, ir), 0.0, -90.0, end_deg, rgb_to_bgr_f(lerp_color(c, (255, 255, 255), 0.25)), th, lineType=cv2.LINE_AA)
+        if value_text or label:
+            from PIL import Image, ImageDraw
+            box = int(ir * 2.2)
+            im = Image.new("RGBA", (box, box), (0, 0, 0, 0))
+            dr = ImageDraw.Draw(im)
+            if value_text:
+                fv = _load_bold_font(max(16, int(ir * 0.55)))
+                vb = dr.textbbox((0, 0), str(value_text), font=fv)
+                vw, vh = vb[2] - vb[0], vb[3] - vb[1]
+                vy = (box - vh) // 2 - (int(ir * 0.16) if label else 0)
+                dr.text(((box - vw) // 2, vy), str(value_text), font=fv, fill=(248, 250, 252, 255))
+            if label:
+                fl = _load_bold_font(max(11, int(ir * 0.24)))
+                lb = dr.textbbox((0, 0), str(label).upper(), font=fl)
+                lw = lb[2] - lb[0]
+                ly = box // 2 + int(ir * 0.18)
+                dr.text(((box - lw) // 2, ly), str(label).upper(), font=fl, fill=(c[0], c[1], c[2], 235))
+            arr = np.asarray(im, dtype=np.float32)
+            x0, y0 = int(round(cx - box * 0.5)), int(round(cy - box * 0.5))
+            sx0, sy0 = max(0, x0), max(0, y0)
+            sx1, sy1 = min(self.w, x0 + box), min(self.h, y0 + box)
+            if sx1 > sx0 and sy1 > sy0:
+                sub = arr[sy0 - y0 : sy1 - y0, sx0 - x0 : sx1 - x0]
+                alpha = sub[:, :, 3:4] / 255.0
+                bgr = sub[:, :, [2, 1, 0]]
+                self.base[sy0:sy1, sx0:sx1] = self.base[sy0:sy1, sx0:sx1] * (1.0 - alpha) + bgr * alpha
+
     def draw_rect(
         self,
         x0: float,
@@ -738,6 +838,20 @@ class PhysicsWorld2D:
         self.segments: list[dict] = []
         self.rings: list[dict] = []
         self.spinners: list[dict] = []
+        self.shockwaves: list[list] = []  # [x, y, max_r, color_rgb, age, life]
+
+    def spawn_shockwave(
+        self,
+        x: float,
+        y: float,
+        color=(56, 189, 248),
+        max_radius: float = 95.0,
+        life_sec: float = 0.35,
+    ) -> None:
+        """Queues an expanding neon impact shockwave rendered automatically by draw_snapshot()."""
+        self.shockwaves.append([float(x), float(y), max(12.0, float(max_radius)), hex_to_rgb(color), 0.0, max(0.08, float(life_sec))])
+        if len(self.shockwaves) > 28:
+            self.shockwaves = self.shockwaves[-28:]
 
     def add_ball(
         self,
@@ -748,8 +862,11 @@ class PhysicsWorld2D:
         radius: float = 13.0,
         color=(56, 189, 248),
         team: str = "",
-        trail_len: int = 12,
+        trail_len: int = 14,
         restitution: float | None = None,
+        grow_on_bounce: float = 0.0,
+        speed_boost_on_bounce: float = 1.0,
+        max_radius: float = 92.0,
     ) -> dict:
         b = {
             "x": float(x),
@@ -762,6 +879,9 @@ class PhysicsWorld2D:
             "trail": [(float(x), float(y))],
             "trail_len": max(0, int(trail_len)),
             "restitution": self.restitution if restitution is None else float(restitution),
+            "grow_on_bounce": max(0.0, min(8.0, float(grow_on_bounce))),
+            "speed_boost_on_bounce": max(0.85, min(1.18, float(speed_boost_on_bounce))),
+            "max_radius": max(float(radius), min(160.0, float(max_radius))),
             "escaped_rings": set(),
             "active": True,
         }
@@ -1141,6 +1261,40 @@ class PhysicsWorld2D:
                         if spd > 70.0:
                             events.append({"kind": "wall", "x": b["x"], "y": by1, "speed": spd, "ball_idx": bi, "other_idx": -1, "color": b["color"]})
 
+        # Apply per-frame opt-in viral escalation rules (grow_on_bounce / speed_boost_on_bounce) & impact shockwaves
+        boosted_balls: set[int] = set()
+        for ev in events:
+            bi = ev.get("ball_idx", -1)
+            kind = ev.get("kind", "")
+            spd = float(ev.get("speed", 0.0))
+            if kind == "ring_escape":
+                self.spawn_shockwave(ev["x"], ev["y"], ev.get("color", (56, 189, 248)), max_radius=135.0, life_sec=0.42)
+            elif kind in ("ring", "spinner", "peg", "segment") and spd > 380.0 and len(self.shockwaves) < 18:
+                self.spawn_shockwave(ev["x"], ev["y"], ev.get("color", (56, 189, 248)), max_radius=min(90.0, 32.0 + spd * 0.06), life_sec=0.28)
+            if 0 <= bi < len(self.balls) and bi not in boosted_balls and kind in ("ring", "peg", "segment", "spinner", "wall"):
+                b = self.balls[bi]
+                if b["active"]:
+                    boosted_balls.add(bi)
+                    if b["grow_on_bounce"] > 0.0 and b["r"] < b["max_radius"]:
+                        b["r"] = min(b["max_radius"], b["r"] + b["grow_on_bounce"])
+                    if b["speed_boost_on_bounce"] > 1.0001:
+                        b["vx"] *= b["speed_boost_on_bounce"]
+                        b["vy"] *= b["speed_boost_on_bounce"]
+                        cur_spd = math.hypot(b["vx"], b["vy"])
+                        if cur_spd > self.max_speed:
+                            sc = self.max_speed / cur_spd
+                            b["vx"] *= sc
+                            b["vy"] *= sc
+
+        # Advance active shockwaves
+        if self.shockwaves:
+            alive_sw = []
+            for sw in self.shockwaves:
+                sw[4] += dt
+                if sw[4] < sw[5]:
+                    alive_sw.append(sw)
+            self.shockwaves = alive_sw
+
         # Append trail positions once per frame
         for b in self.balls:
             if b["active"] and b["trail_len"] > 0:
@@ -1151,18 +1305,19 @@ class PhysicsWorld2D:
         return events
 
     def snapshot(self) -> dict:
-        """Captures a lightweight render snapshot of all balls, flashing pegs, segments, spinners & rings."""
+        """Captures a lightweight render snapshot of all balls, flashing pegs, segments, spinners, rings & shockwaves."""
         return {
             "balls": [(b["x"], b["y"], b["r"], b["color"], list(b["trail"])) for b in self.balls if b["active"]],
             "pegs": [(p["x"], p["y"], p["r"], p["color"], p["flash"], p["flash_color"]) for p in self.pegs],
             "segments": [(s["x1"], s["y1"], s["x2"], s["y2"], s["thickness"], s["color"], s["flash"], s["flash_color"]) for s in self.segments],
             "rings": [(rg["cx"], rg["cy"], rg["r"], rg["gap_angle"], rg["gap_size"], rg["color"], rg["thickness"], rg["flash"]) for rg in self.rings if rg["alive"]],
             "spinners": [(sp["cx"], sp["cy"], sp["half_len"], sp["angle"], sp["thickness"], sp["color"], sp["flash"], sp["flash_color"], sp["blades"]) for sp in self.spinners if sp["alive"]],
+            "shockwaves": [(sw[0], sw[1], sw[2], sw[3], sw[4] / max(1e-4, sw[5])) for sw in self.shockwaves],
         }
 
     @staticmethod
-    def draw_snapshot(frame: StudioFrame, snap: dict, orb_glow: float = 0.95, trail_alpha: float = 0.52) -> None:
-        """Renders a snapshot onto a StudioFrame with glowing walls, spinners, flashing pegs, rings, trails & orbs."""
+    def draw_snapshot(frame: StudioFrame, snap: dict, orb_glow: float = 0.95, trail_alpha: float = 0.62) -> None:
+        """Renders a snapshot onto a StudioFrame with glowing walls, spinners, shockwaves, velocity ribbons & orbs."""
         for x1, y1, x2, y2, th, col, fl, fcol in snap.get("segments", ()):
             c = lerp_color(col, fcol, fl * 0.85) if fl > 0.02 else col
             frame.draw_line((x1, y1), (x2, y2), c, thickness=max(2, int(round(th))), glow_boost=0.45 + fl * 0.8)
@@ -1186,12 +1341,14 @@ class PhysicsWorld2D:
             start_d = ga + gs * 0.5
             end_d = ga + 360.0 - gs * 0.5
             frame.draw_ring(cx, cy, r, c, thickness=max(2, int(round(th))), glow_boost=0.75 + fl * 0.65, start_deg=start_d, end_deg=end_d)
+        for sx, sy, max_r, scol, prog in snap.get("shockwaves", ()):
+            frame.draw_shockwave(sx, sy, max_r * (0.2 + 0.8 * prog), scol, progress=prog, thickness=4)
         for x, y, r, col, fl, fcol in snap.get("pegs", ()):
             frame.draw_peg(x, y, r, base_rgb=col, flash=fl, flash_rgb=fcol)
         for x, y, r, col, trail in snap.get("balls", ()):
             if len(trail) >= 2 and trail_alpha > 0.01:
-                frame.draw_trail(trail[:-1], radius=r * 0.88, color_rgb=col, max_alpha=trail_alpha, glow_boost=0.40, shrink=0.52)
-            frame.draw_orb(x, y, radius=r, color_rgb=col, alpha=1.0, glow_boost=orb_glow, hot_core=0.55)
+                frame.draw_velocity_ribbon(trail, max_radius=r * 0.92, color_rgb=col, max_alpha=trail_alpha, glow_boost=0.68)
+            frame.draw_orb(x, y, radius=r, color_rgb=col, alpha=1.0, glow_boost=orb_glow, hot_core=0.60)
 
 
 class ParticleBurstSystem:
@@ -1507,6 +1664,42 @@ class AudioMixer:
         p = max(-0.92, min(0.92, float(pan)))
         self.left[s0 : s0 + n] += sig.astype(np.float32) * math.sqrt(0.5 * (1.0 - p))
         self.right[s0 : s0 + n] += sig.astype(np.float32) * math.sqrt(0.5 * (1.0 + p))
+
+    MELODY_MOTIFS: dict[str, tuple[int, ...]] = {
+        "euphoria": (0, 4, 7, 11, 12, 11, 7, 4, 2, 5, 9, 12, 14, 12, 9, 5),
+        "tension_climb": (0, 3, 7, 10, 12, 15, 19, 15, 14, 12, 10, 7, 10, 12, 15, 19),
+        "cyber_pulse": (0, 7, 12, 14, 15, 14, 12, 7, 3, 10, 15, 17, 19, 17, 15, 10),
+        "royal_chimes": (0, 2, 7, 9, 12, 14, 16, 19, 16, 14, 12, 9, 7, 9, 12, 16),
+        "dream_cascade": (0, 4, 7, 14, 12, 7, 4, 9, 5, 9, 12, 16, 14, 12, 9, 7),
+        "boss_drop": (0, 0, 7, 3, 5, 7, 10, 12, 15, 12, 10, 7, 3, 5, 7, 12),
+    }
+
+    def play_melody_note(
+        self,
+        t_sec: float,
+        step_idx: int,
+        motif: str = "euphoria",
+        root_midi: int = 60,
+        pan: float = 0.0,
+        velocity: float = 0.76,
+        timbre: str = "marimba",
+        decay_sec: float = 0.48,
+        add_bass_every: int = 8,
+    ) -> float:
+        """Advances through a catchy harmonic motif on every bounce/impact, with optional sub-bass anchor."""
+        seq = self.MELODY_MOTIFS.get(str(motif or "euphoria").lower(), self.MELODY_MOTIFS["euphoria"])
+        idx = int(step_idx)
+        semi = seq[idx % len(seq)]
+        # Gentle phrase octave lift every 2 full bars (capped at +12 semitones so it never gets shrill)
+        phrase_lift = 12 if ((idx // (len(seq) * 2)) % 2 == 1) else 0
+        midi = max(36, min(92, int(root_midi) + semi + phrase_lift))
+        freq = 440.0 * (2.0 ** ((midi - 69) / 12.0))
+        self.add_note(t_sec=t_sec, freq_hz=freq, pan=pan, velocity=velocity, timbre=timbre, decay_sec=decay_sec)
+        if add_bass_every and add_bass_every > 0 and (idx % int(add_bass_every) == 0):
+            bass_midi = max(32, int(root_midi) - 12 + (semi % 12))
+            bass_freq = 440.0 * (2.0 ** ((bass_midi - 69) / 12.0))
+            self.add_note(t_sec=t_sec, freq_hz=bass_freq, pan=0.0, velocity=velocity * 0.55, timbre="sub", decay_sec=0.38)
+        return freq
 
     def finalize(self, reverb_mix: float = 0.22) -> np.ndarray:
         """Adds gentle lush stereo tap reverb + soft tanh limiter and returns (N, 2) float32."""

@@ -778,9 +778,46 @@ def main():
                 print(f"[Uploader] Instagram already published ({results['instagram'].get('url')}); skipping duplicate.", flush=True)
             else:
                 try:
+                    ig_mp4 = local_mp4
+                    if shutil.which("ffprobe") and shutil.which("ffmpeg"):
+                        try:
+                            pr_ig = subprocess.run(
+                                ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", local_mp4],
+                                capture_output=True, text=True, check=True,
+                            )
+                            info_ig = json.loads(pr_ig.stdout)
+                            st_ig = info_ig.get("streams") or []
+                            vs_ig = next((s for s in st_ig if s.get("codec_type") == "video"), {})
+                            as_ig = next((s for s in st_ig if s.get("codec_type") == "audio"), {})
+                            br_ig = int(vs_ig.get("bit_rate") or (info_ig.get("format") or {}).get("bit_rate") or 0)
+                            ar_ig = int(as_ig.get("sample_rate") or 0)
+                            tb_ig = str(vs_ig.get("time_base") or "")
+                            bf_ig = int(vs_ig.get("has_b_frames") or 0)
+                            pix_ig = str(vs_ig.get("pix_fmt") or "")
+                            ig_ok = (pix_ig == "yuv420p" and ar_ig == 48000 and tb_ig == "1/60000" and bf_ig <= 2 and 0 < br_ig <= 5_400_000)
+                            print(f"[Uploader IG 60fps Check] br={br_ig/1e6:.2f}Mbps ar={ar_ig}Hz tb={tb_ig} bf={bf_ig} -> compliant={ig_ok}", flush=True)
+                            if not ig_ok:
+                                ig_mp4 = f"{video_id}_ig60.mp4"
+                                subprocess.run([
+                                    "ffmpeg", "-y", "-loglevel", "error", "-i", local_mp4,
+                                    "-vf", "scale=720:1280:out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                                    "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                                    "-profile:v", "high", "-level:v", "4.2", "-pix_fmt", "yuv420p",
+                                    "-fps_mode", "cfr", "-r", "60", "-video_track_timescale", "60000",
+                                    "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
+                                    "-bf", "2", "-refs", "3",
+                                    "-maxrate", "4800k", "-bufsize", "9600k",
+                                    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                                    "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k",
+                                    "-movflags", "+faststart", ig_mp4,
+                                ], check=True)
+                                print(f"[Uploader IG 60fps Normalizer] Ready -> {ig_mp4}", flush=True)
+                        except Exception as norm_err:
+                            print(f"[Uploader IG 60fps Normalizer] Warning: {norm_err}", flush=True)
+                            ig_mp4 = local_mp4
                     print(f"[Uploader] Publishing to Instagram Reels ({args.channel_pair})...", flush=True)
                     results["instagram"] = upload_to_instagram_reels(
-                        local_mp4,
+                        ig_mp4,
                         ig_user_id=creds["ig_user_id"],
                         ig_access_token=creds["ig_access_token"],
                         meta=meta,
