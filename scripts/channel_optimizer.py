@@ -82,15 +82,32 @@ def optimize_stalled_shorts(pair, state, max_edits=2, max_views=200):
     access_token = refresh_youtube_access_token(yt_tok)
     headers = {"Authorization": f"Bearer {access_token}"}
 
-    # Pull recent videos from insights in brain state
+    # Pull recent videos from insights in brain state & skip any Short already re-packaged within 7 days!
     ins = (state.get("latest_insights") or {}).get(pair) or {}
     yt_vids = ((ins.get("youtube") or {}).get("videos_compact")) or []
     winners = ((ins.get("strategic_analysis") or {}).get("winning_formulas")) or []
+    prev_opt = ((state.get("strategy_state") or {}).get("optimized_video_ids")) or {}
+    if not isinstance(prev_opt, dict):
+        prev_opt = {}
 
     now = datetime.now(timezone.utc)
+    def _recently_optimized(video_id):
+        ts = prev_opt.get(video_id)
+        if not ts:
+            return False
+        try:
+            dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+            return (now - dt) < timedelta(days=7)
+        except Exception:
+            return False
+
     candidates = []
+    skipped_recent = 0
     for v in yt_vids:
         if not isinstance(v, dict) or not v.get("id"):
+            continue
+        if _recently_optimized(v["id"]):
+            skipped_recent += 1
             continue
         views = int(v.get("views") or 0)
         pub_s = str(v.get("published_at") or "").replace("Z", "+00:00")
@@ -105,7 +122,13 @@ def optimize_stalled_shorts(pair, state, max_edits=2, max_views=200):
     candidates.sort(key=lambda x: int(x.get("views") or 0))
     targets = candidates[:max(1, min(2, int(max_edits)))]
     if not targets:
-        return {"pair": pair, "optimized": [], "note": f"No stalled Shorts (<{max_views} views, 24h-14d old) found on {pair}."}
+        return {
+            "pair": pair,
+            "optimized": [],
+            "newly_optimized_ids": [],
+            "skipped_recently_optimized": skipped_recent,
+            "note": f"No un-optimized stalled Shorts (<{max_views} views, 24h-14d old) found on {pair} (skipped {skipped_recent} edited <7d ago).",
+        }
 
     engine = GeminiEngine()
     optimized = []
@@ -123,29 +146,30 @@ def optimize_stalled_shorts(pair, state, max_edits=2, max_views=200):
         cur_title = cur_snip.get("title") or cand.get("title") or ""
         cur_desc = cur_snip.get("description") or ""
 
-        prompt = f"""You are a viral YouTube Shorts packaging & CTR expert.
+        prompt = f"""You are a 10M-view viral YouTube Shorts packaging & CTR director.
 This Short on {pair} stalled at {cand.get('views', 0)} views after >24h:
 CURRENT TITLE: {cur_title}
 CURRENT DESCRIPTION: {cur_desc[:400]}
 CHANNEL WINNING FORMULAS: {json.dumps(winners, ensure_ascii=False)[:800]}
 
-Rewrite the title, description, and tags to maximize curiosity, scroll-stop intrigue, and comment/rewatch engagement.
-Rules:
-- Title MUST be <= 90 chars, punchy, natural, and end with `#Shorts` (never clickbait lies; stay faithful to the visual physics/ASMR loop).
-- Description MUST include a crisp comment-bait question + 6-8 clean hashtags.
+Rewrite the title, description, and tags to maximize 0.2s scroll-stop curiosity, rewatches, and comments.
+STRICT RULES:
+- KILL clinical sci-fi/textbook jargon (NO "Harmonic Kinetic Phase Synchronization" or boring "| ASMR Satisfying Loop" templates!).
+- Title MUST be <= 82 chars, punchy human-creator curiosity/stakes (e.g., "Wait for the final bounce... 🤯 #Shorts" or "Can 1 ball break every ring? ⚡ #Shorts"), 0-1 emoji, faithful to the video, ending with `#Shorts`.
+- Description MUST open with a crisp viewer question hook + 6-8 clean hashtags (ZERO "Send this to someone who needs a brain reset!" spam!).
 - Tags: 8-12 concise search keywords (no # prefix).
 
 Return ONLY JSON:
 {{"title": "...", "description": "...", "tags": ["..."], "reason": "1 sentence why this packaging is stronger"}}"""
 
         try:
-            new_pkg = engine.generate_json(prompt, use_search=False, temperature=0.5, timeout=90)
+            new_pkg = engine.generate_json(prompt, use_search=False, temperature=0.55, timeout=90)
             new_title = str(new_pkg.get("title") or "").strip()[:100]
             if not new_title:
                 continue
             if "#shorts" not in new_title.lower():
                 new_title = f"{new_title[:91].rstrip()} #Shorts"
-            new_desc = str(new_pkg.get("description") or cur_desc).strip()[:4500]
+            new_desc = re.sub(r"send\s+this\s+to\s+someone\s+who\s+needs\s+(?:a|their)\s+brain\s+(?:reset|refreshed)[!.\s]*", "", str(new_pkg.get("description") or cur_desc), flags=re.I).strip()[:4500]
             new_tags = [re.sub(r"^#+", "", str(t)).strip() for t in (new_pkg.get("tags") or []) if str(t).strip()][:15]
 
             upd_body = {
@@ -178,7 +202,13 @@ Return ONLY JSON:
         except Exception as e:
             errors.append(f"{vid}: {str(e)[:140]}")
 
-    return {"pair": pair, "optimized": optimized, "errors": errors}
+    return {
+        "pair": pair,
+        "optimized": optimized,
+        "newly_optimized_ids": [x["youtube_video_id"] for x in optimized],
+        "skipped_recently_optimized": skipped_recent,
+        "errors": errors,
+    }
 
 
 def main():

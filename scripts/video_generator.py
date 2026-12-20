@@ -133,6 +133,23 @@ def _extract_director_and_code(raw_text):
     return notes, ""
 
 
+def _extract_viral_packaging(raw_text):
+    """Extracts optional VIRAL_TITLE and VIRAL_CAPTION lines emitted before the Python code block."""
+    text = str(raw_text or "")
+    head = text.split("```", 1)[0]
+    vt, vc = "", ""
+    m_t = re.search(r"VIRAL_TITLE\s*:\s*(.+)", head, flags=re.IGNORECASE)
+    if m_t:
+        vt = re.sub(r"\s+", " ", m_t.group(1)).strip().strip('"\'`<>')[:98]
+        if vt and "#shorts" not in vt.lower():
+            vt = f"{vt[:89].rstrip()} #Shorts"
+    m_c = re.search(r"VIRAL_CAPTION\s*:\s*(.+)", head, flags=re.IGNORECASE)
+    if m_c:
+        vc = re.sub(r"#shorts?\b", "", re.sub(r"\s+", " ", m_c.group(1)), flags=re.IGNORECASE).strip().strip('"\'`<>')[:420]
+        vc = re.sub(r"send\s+this\s+to\s+someone\s+who\s+needs\s+(?:a|their)\s+brain\s+(?:reset|refreshed)[!.\s]*", "", vc, flags=re.IGNORECASE).strip()
+    return vt, vc
+
+
 def _format_error_context(code_str, err_text):
     """Returns exact line-numbered snippet around the failing line so Gemini self-heals in 1 shot."""
     lines = code_str.splitlines()
@@ -349,13 +366,21 @@ Return ONLY valid JSON:
 
 def generate_bespoke_scene_with_self_heal(engine, target_prompt, insight_context, self_rules, duration_sec, module_path):
     """Asks Gemini to write bespoke 60 FPS studio visual + musical DSP audio code in clean fenced Python, then tests and auto-repairs up to 5x."""
+    is_legacy_bp = (not str(target_prompt.get("yt_title") or "").strip()) or (not str((target_prompt.get("audio_spec") or {}).get("melody_motif") or "").strip())
+    legacy_elevation = (
+        "\nLEGACY BLUEPRINT ELEVATION MANDATE (THIS BLUEPRINT WAS CREATED PRE-V3 — ELEVATE IT NOW!):\n"
+        "- Upgrade its visual craft to full Cinema-2D v3: continuous glowing velocity ribbons (`draw_velocity_ribbon`), impact shockwaves (`draw_shockwave` / `world.spawn_shockwave`), neon spark bursts (`ParticleBurstSystem`), subtle climax `frame.apply_camera_shake`, and `draw_progress_arc` or `draw_scoreboard` where it boosts stakes!\n"
+        "- Upgrade its audio to our Harmonic Melody Sequencer (`mixer.play_melody_note` with sub-bass anchor + pre-climax `mixer.add_riser` + finale `mixer.add_chord`)!\n"
+        "- Also output `VIRAL_TITLE:` (punchy 0.2s human curiosity title <= 78 chars ending with `#Shorts` — NO textbook sci-fi jargon!) and `VIRAL_CAPTION:` (sharp viewer question hook for IG Reels — ZERO `#Shorts` and ZERO 'brain reset' spam!).\n"
+    ) if is_legacy_bp else ""
+
     base_prompt = f"""
 You are a Master Viral Short-Form Procedural Animation Engineer, 2D Physics Designer, and Musical ASMR Sound Architect.
 Write a complete, self-contained, ULTRA-SATISFYING Python module that renders a **720x1280 (9:16 vertical), {FPS} FPS, {duration_sec}-second** Cinema-2D physics / harmonic pattern video AND bounce-synced viral melody audio for this exact creative blueprint:
 
 CREATIVE BLUEPRINT:
 {json.dumps(target_prompt, ensure_ascii=False, indent=2)}
-
+{legacy_elevation}
 BRAIN'S SELF-LEARNED CREATIVE RULES (obey strictly):
 {json.dumps(self_rules, ensure_ascii=False)[:1000]}
 
@@ -387,7 +412,9 @@ STRICT TECHNICAL CONTRACT (YOUR CODE WILL BE EXECUTED DIRECTLY):
 3. Python 3.11 + NumPy 2.x safety: NEVER use `np.int`, `np.float`, `np.bool`. Clamp coordinates and radii cleanly. Double-check all parentheses/brackets before outputting!
 
 OUTPUT FORMAT (DO NOT WRAP IN JSON — RETURN PLAIN TEXT WITH ONE FENCED PYTHON BLOCK):
-DIRECTOR_NOTES: <2-sentence summary of the 60fps physics/pattern mechanics, visual glow architecture, and musical scale design you coded>
+DIRECTOR_NOTES: <2-sentence summary of the 60fps physics/pattern mechanics, visual glow architecture, and melody design you coded>
+VIRAL_TITLE: <punchy human YouTube Shorts curiosity title <= 78 chars ending with #Shorts>
+VIRAL_CAPTION: <crisp Instagram Reels question hook tailored to this video — ZERO #Shorts, ZERO brain-reset spam>
 
 ```python
 # Complete runnable Python module here
@@ -396,6 +423,8 @@ DIRECTOR_NOTES: <2-sentence summary of the 60fps physics/pattern mechanics, visu
 
     last_error = ""
     last_code = ""
+    best_viral_title = ""
+    best_viral_caption = ""
     max_attempts = 5
 
     for attempt in range(1, max_attempts + 1):
@@ -417,7 +446,7 @@ ERROR TRACEBACK:
 {last_code[:14000]}
 [END_PREVIOUS_CODE]
 
-Fix the EXACT bug shown above cleanly while preserving the luminous 60 FPS visual craft (peak pixel brightness >= 150, fast <30ms/frame via `fx.StudioFrame`, genuine motion across frames) and lush synchronized musical stereo audio via `fx.AudioMixer`.
+Fix the EXACT bug shown above cleanly while preserving the luminous 60 FPS Cinema-2D craft (peak pixel brightness >= 150, fast <30ms/frame via `fx.StudioFrame`, genuine motion across frames) and lush bounce-synced melody audio via `fx.AudioMixer`.
 
 OUTPUT FORMAT (DO NOT WRAP IN JSON — RETURN PLAIN TEXT WITH ONE FENCED PYTHON BLOCK):
 DIRECTOR_NOTES: <1-sentence explanation of the exact bug fixed>
@@ -434,6 +463,11 @@ DIRECTOR_NOTES: <1-sentence explanation of the exact bug fixed>
             timeout=160,
         )
         notes, code_str = _extract_director_and_code(raw_text)
+        vt, vc = _extract_viral_packaging(raw_text)
+        if vt:
+            best_viral_title = vt
+        if vc:
+            best_viral_caption = vc
         if notes:
             print(f"[VideoGen] Director plan: {notes}", flush=True)
 
@@ -447,10 +481,10 @@ DIRECTOR_NOTES: <1-sentence explanation of the exact bug fixed>
             vis_ok, vis_score, vis_critique, vis_fix = _run_vision_director_qa(engine, mod, state, duration_sec, target_prompt)
             if not vis_ok and attempt < max_attempts:
                 raise ValueError(
-                    f"Vision Director QA rejected visuals (score={vis_score:.1f}/10 < 7.0): {vis_critique} | REQUIRED VISUAL FIX: {vis_fix}"
+                    f"Vision Director QA rejected visuals (score={vis_score:.1f}/10 < 7.5): {vis_critique} | REQUIRED VISUAL FIX: {vis_fix}"
                 )
             print(f"[VideoGen] Custom AI-generated scene verified on attempt {attempt} (vision={vis_score:.1f}/10)!", flush=True)
-            return mod, state, notes, attempt
+            return mod, state, notes, attempt, best_viral_title, best_viral_caption
         except Exception as verify_err:
             tb = traceback.format_exc()
             last_error = f"{verify_err}\n{tb[-1200:]}"
@@ -553,7 +587,7 @@ def main():
 
         engine = GeminiEngine()
         # NEVER silently upload a generic fallback loop (guarantees 100% unique bespoke videos only)
-        scene_mod, scene_state, director_notes, attempt_used = generate_bespoke_scene_with_self_heal(
+        scene_mod, scene_state, director_notes, attempt_used, viral_title, viral_caption = generate_bespoke_scene_with_self_heal(
             engine=engine,
             target_prompt=target_prompt,
             insight_context=insight_ctx,
@@ -660,9 +694,11 @@ def main():
 
         ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
         drive_filename = f"{args.channel_pair}_{prompt_id}_{ts_tag}.mp4"
-        caption = str(target_prompt.get("caption") or "")
+        final_yt_title = str(target_prompt.get("yt_title") or viral_title or "").strip()
+        raw_bp_caption = str(target_prompt.get("caption") or "").strip()
+        caption = viral_caption if (viral_caption and "?" in viral_caption and "?" not in raw_bp_caption) else (raw_bp_caption or viral_caption)
         hashtags = target_prompt.get("hashtags") if isinstance(target_prompt.get("hashtags"), list) else []
-        desc = f"{concept_title}\n\n{caption}\n{' '.join(str(h) for h in hashtags)}".strip()
+        desc = f"{final_yt_title or concept_title}\n\n{caption}\n{' '.join(str(h) for h in hashtags)}".strip()
 
         print(f"[VideoGen] Uploading '{drive_filename}' to Google Drive Store Room...", flush=True)
         drive_info = upload_video_to_drive(
@@ -680,7 +716,7 @@ def main():
             "video_id": f"vid-{prompt_id}-{ts_tag}",
             "prompt_id": prompt_id,
             "concept_title": concept_title,
-            "yt_title": str(target_prompt.get("yt_title") or ""),
+            "yt_title": final_yt_title,
             "generation_mode": gen_mode,
             "director_notes": director_notes,
             "duration_sec": duration_sec,
