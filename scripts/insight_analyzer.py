@@ -1095,21 +1095,23 @@ def _compute_bouncy_feature_matrix(yt_videos):
 
 
 def _compute_pair1_creative_matrix(yt_videos, ig_media):
-    """Deterministic Pair 1 creative attribution: correlates physics archetype, title/hook style & velocity against views."""
+    """Deterministic Pair 1 creative attribution: correlates Mind Lab pillar / legacy archetype, hook style & velocity against views."""
     now_utc = datetime.now(timezone.utc)
     archetype_rules = [
-        ("ring_escape", r"ring|escape|lock|slotted|concentric|orbit|spiral"),
-        ("race_plinko_funnel", r"race|plinko|funnel|cascade|splitter|gate|column|vs"),
-        ("harmonic_pendulum_wave", r"pendulum|wave|harmonic|chladni|polyrhythm|sync|frequency|lattice"),
-        ("piston_fluid_legacy", r"piston|valve|gallium|mercury|porcelain|gyroscope|torus|fluid"),
+        ("dark_psychology", r"dark psychology|manipulat|isolat|narciss|silent|respect|control|toxic|politely|respect"),
+        ("interactive_mind_test", r"test|stare|illusion|blink|dot|brain.*lie|seconds|hear|optical|reflex|perception"),
+        ("neuroscience_habit", r"dopamine|cortisol|brain|sleep|3 am|phone|habit|willpower|procrastin|memory|neuro"),
+        ("social_body_language", r"body language|lips|eye contact|silence|conversation|friend|text|seen|ghost|social"),
+        ("cognitive_bias_paradox", r"bias|paradox|effect|trick|casino|game theory|decision|trap|rule"),
+        ("legacy_physics_ring", r"ring|escape|lock|slotted|concentric|orbit|spiral|race|plinko|funnel|pendulum|piston|valve"),
     ]
     by_arch = {}
     velocity_rows = []
     for v in yt_videos or []:
         title = str(v.get("title") or "")
         meta = (v.get("pravaah_meta") or {})
-        blob = f"{title} {meta.get('director_notes', '')} {meta.get('prompt_id', '')}".lower()
-        arch = "other_2d"
+        blob = f"{title} {meta.get('pillar', '')} {meta.get('director_notes', '')} {meta.get('prompt_id', '')}".lower()
+        arch = "other_mind"
         for name, pat in archetype_rules:
             if re.search(pat, blob):
                 arch = name
@@ -1289,7 +1291,7 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
     """Uses Gemini to derive strictly grounded, brutal cause-and-effect viral growth conclusions."""
     yt_digest, ig_digest, deterministic_matrices = _build_llm_digest(yt_data, ig_data, channel_pair=channel_pair)
     pair_label = (
-        "Pair 1 (Pravaah procedural physics/geometry ASMR loops - @loop.smooth)"
+        "Pair 1 (The Human Mind Lab — Voice-Narrated 60fps Dark Psychology, Hidden Behavior & Interactive Mind Shorts - @loop.smooth)"
         if channel_pair == "pair1"
         else ("Pair 2 (Bouncy 3D harmonic particle-sheet wave & polyphonic ASMR - @balls.bouncy)" if channel_pair == "pair2" else channel_pair)
     )
@@ -1307,10 +1309,10 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
         )
 
     pair_rules = (
-        """PAIR 1 SPECIFIC CONSTRAINTS (@loop.smooth — Cinema-2D v3):
-- Pair 1 uses a 100% FLAT 2D luminous physics/kinetics engine (NEVER prescribe 3D, mobius strips, spheres, or gyroscopes).
-- In `next_trend_analyzer_directive`, align recommendations with Pair 1's Cinema-2D v3 upgrades: 0.2s human curiosity hooks (curiosity/competition/stakes, NEVER textbook jargon), musical melody-synced bounce audio, escalating visual mechanics (growth/speed boost/shockwaves/velocity ribbons), and peak-retention durations backed by `duration_performance`.
-- Never recommend static/slow loops or generic spam captions ("brain reset", "send this to someone")."""
+        """PAIR 1 SPECIFIC CONSTRAINTS (@loop.smooth — THE HUMAN MIND LAB 60fps):
+- Pair 1 has PERMANENTLY PIVOTED away from silent physics/bouncing-ball loops to **Voice-Narrated 60 FPS Editorial Motion-Graphics Shorts about Dark Psychology, Hidden Human Behavior, Cognitive Biases, Neuroscience & Interactive Brain Tests** (`cinema_mind_60fps`, neural voiceover + word-synced karaoke captions + 48kHz cinema sound design).
+- NEVER recommend silent bouncing-ball or physics-loop videos for Pair 1! Legacy pre-pivot physics videos in historical data are retired — extract ONLY transferable timing/packaging insights from them and evaluate new `cinema_mind_60fps` pillars (`dark_psychology`, `interactive_mind_test`, `neuroscience_habit`, `social_body_language`, `cognitive_bias_paradox`) aggressively!
+- In `next_trend_analyzer_directive`, guide Pair 1's next viral human-mind angles, 0.5s personal spoken hooks, seamless end-to-start narrative loops, comment/share triggers, and voice/visual pacing backed by real views, AVP, comments, and shares."""
         if channel_pair == "pair1"
         else """PAIR 2 SPECIFIC CONSTRAINTS (@balls.bouncy — EXTENDED UNIQUENESS LAW):
 - Pair 2 has 18 visual themes (`classic`, `neon-night`, `synthwave`, `candy`, `ocean`, `galaxy`, `sunset`, `forest`, `lava`, `ice`, `gold`, `pastel`, `monochrome`, `cyberpunk`, `aurora-ice`, `volcanic`, `emerald-matrix`, `vapor-sunset`), 33+ shapes + custom polygons, and 30 sound materials (including 10 deep jelly & tactile ASMR materials: `jelly`, `mochi`, `slime`, `handpan`, `bongo`, `tongue-drum`, `velvet`, `raindrop`, `bamboo`, `sub-marimba`, plus `rubber`, `bubble`, `thock`, `drum`, `boing`, `felt`, `marimba`, `wood`, `water`, `kalimba`, `piano`).

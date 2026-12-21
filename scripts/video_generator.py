@@ -578,126 +578,216 @@ def main():
         if not target_prompt:
             raise RuntimeError(f"No prompt found in prompt_queues['{args.channel_pair}']. Run trend-analyzer.yml first.")
 
-        prompt_id = re.sub(r"[^a-zA-Z0-9_-]", "-", str(target_prompt.get("prompt_id") or "loop")).strip("-") or "loop"
+        prompt_id = re.sub(r"[^a-zA-Z0-9_-]", "-", str(target_prompt.get("prompt_id") or "episode")).strip("-") or "episode"
         concept_title = str(target_prompt.get("concept_title") or prompt_id)
-        duration_sec = clamp_int(target_prompt.get("duration_sec", 18), 14, 22)
+        prod_mode = str(target_prompt.get("production_mode") or "").strip().lower()
+        use_cinema_mind = (
+            prod_mode == "cinema_mind_60fps"
+            or isinstance(target_prompt.get("script_beats"), list)
+            or (args.channel_pair == "pair1" and prod_mode != "flat_2d_physics_60fps")
+        )
 
         insight_ctx = ((state.get("latest_insights") or {}).get(args.channel_pair) or {}).get("strategic_analysis") or {}
         self_rules = state.get("self_rules") or []
-
-        print(f"[VideoGen] Pair={args.channel_pair} | Prompt='{prompt_id}' ({concept_title}) | {duration_sec}s @ {FPS}fps", flush=True)
 
         raw_video_path = "raw_loop.mp4"
         wav_path = "loop_audio.wav"
         final_video_path = f"{prompt_id}.mp4"
         module_path = f"/tmp/gen_scene_{prompt_id}.py"
+        js_scene_path = f"/tmp/gen_scene_{prompt_id}.js"
 
         engine = GeminiEngine()
-        # NEVER silently upload a generic fallback loop (guarantees 100% unique bespoke videos only)
-        scene_mod, scene_state, director_notes, attempt_used, viral_title, viral_caption = generate_bespoke_scene_with_self_heal(
-            engine=engine,
-            target_prompt=target_prompt,
-            insight_context=insight_ctx,
-            self_rules=self_rules,
-            duration_sec=duration_sec,
-            module_path=module_path,
-        )
-        gen_mode = f"gemini_runtime_code_attempt_{attempt_used}"
+        viral_title, viral_caption = "", ""
+        extra_record_fields = {}
 
-        ffmpeg_video_cmd = [
-            "ffmpeg",
-            "-y",
-            "-f", "rawvideo",
-            "-vcodec", "rawvideo",
-            "-pix_fmt", "rgb24",
-            "-s", f"{WIDTH}x{HEIGHT}",
-            "-r", str(FPS),
-            "-i", "-",
-            "-an",
-            "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
-            "-c:v", "libx264",
-            "-profile:v", "high",
-            "-level:v", "4.2",
-            "-pix_fmt", "yuv420p",
-            "-fps_mode", "cfr",
-            "-r", str(FPS),
-            "-g", str(FPS),
-            "-keyint_min", str(FPS),
-            "-sc_threshold", "0",
-            "-bf", "2",
-            "-refs", "3",
-            "-video_track_timescale", "60000",
-            "-crf", "19",
-            "-maxrate", "4800k",
-            "-bufsize", "9600k",
-            "-preset", "medium",
-            "-colorspace", "bt709",
-            "-color_primaries", "bt709",
-            "-color_trc", "bt709",
-            raw_video_path,
-        ]
-        proc = subprocess.Popen(ffmpeg_video_cmd, stdin=subprocess.PIPE)
-        try:
-            total_frames = duration_sec * FPS
-            for f in range(total_frames):
-                u = f / float(total_frames)
-                t_sec = f / float(FPS)
-                frame_rgb = scene_mod.render_frame(u, t_sec, WIDTH, HEIGHT, scene_state)
-                proc.stdin.write(np.ascontiguousarray(frame_rgb, dtype=np.uint8).tobytes())
-        finally:
-            if proc.stdin:
-                try:
-                    proc.stdin.close()
-                except Exception:
-                    pass
+        if use_cinema_mind:
+            try:
+                from scripts import voice_and_sfx as vs
+                from scripts import cinema_canvas_engine as cce
+            except ModuleNotFoundError:
+                import voice_and_sfx as vs
+                import cinema_canvas_engine as cce
 
-        ret = proc.wait()
-        if ret != 0:
-            raise RuntimeError(f"FFmpeg raw video encoding failed with exit code {ret}")
+            print(f"[VideoGen] CINEMA MIND LAB 60fps | Pair={args.channel_pair} | Prompt='{prompt_id}' ({concept_title})", flush=True)
 
-        if scene_mod is not None:
-            print("[VideoGen] Synthesizing AI-coded stereo audio...", flush=True)
-            stereo_audio = scene_mod.render_audio(duration_sec, SAMPLE_RATE, scene_state)
-            write_stereo_wav(stereo_audio, wav_path)
+            # Ensure script_beats exist (if Brain ever queued a raw idea without beats, have Gemini script it autonomously)
+            script_beats = target_prompt.get("script_beats")
+            if not isinstance(script_beats, list) or len(script_beats) < 2:
+                print("[VideoGen] Blueprint missing script_beats — invoking Gemini Scriptwriter...", flush=True)
+                script_prompt = f"""You are a 10M-view Short-Form Behavioral Psychology Scriptwriter.
+Turn this concept into a tight 4-beat spoken script (60-78 words total, seamless end-to-start loop):
+CONCEPT: {concept_title}
+HOOK: {target_prompt.get("hook_line") or target_prompt.get("caption") or concept_title}
+Return ONLY valid JSON:
+{{"voice_persona":"andrew|brian|christopher|steffan|ava|emma|ryan|william","audio_mood":"dark_cinematic|hypnotic_pulse|tension_thriller|warm_reflective|neon_mystery|focus_tick","badge":"2-4 WORD PILL","debate_question":"short comment-trigger question","script_beats":[{{"id":"hook","spoken":"...","visual_cue":"...","sfx":"sub_drop","emphasis_words":["..."],"mood":"hook"}}]}}"""
+                gen_s = engine.generate_json(script_prompt, use_search=False, temperature=0.65, timeout=90)
+                script_beats = gen_s.get("script_beats") or []
+                for fk in ("voice_persona", "audio_mood", "badge", "debate_question"):
+                    if gen_s.get(fk) and not target_prompt.get(fk):
+                        target_prompt[fk] = gen_s[fk]
 
-        mux_cmd = [
-            "ffmpeg",
-            "-y",
-            "-i", raw_video_path,
-            "-i", wav_path,
-            "-c:v", "copy",
-            "-c:a", "aac",
-            "-ar", "48000",
-            "-ac", "2",
-            "-b:a", "128k",
-            "-shortest",
-            "-video_track_timescale", "60000",
-            "-movflags", "+faststart",
-            final_video_path,
-        ]
-        subprocess.run(mux_cmd, check=True)
+            voice_mp3 = f"{prompt_id}_voice.mp3"
+            voice_data = vs.synthesize_voiceover(
+                script_beats=script_beats,
+                out_voice_mp3=voice_mp3,
+                voice_hint=str(target_prompt.get("voice_persona") or "andrew"),
+                rate=str(target_prompt.get("voice_rate") or ""),
+            )
+            audio_mood = str(target_prompt.get("audio_mood") or "dark_cinematic")
+            vs.build_mastered_soundtrack(
+                voice_data=voice_data,
+                out_wav_path=wav_path,
+                audio_mood=audio_mood,
+                seed=abs(hash(prompt_id)) % 100000,
+            )
 
-        # Post-mux hard ffprobe QA gate: mandatory 720x1280 @ 60fps + audio stream
-        probe = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_streams", "-of", "json", final_video_path],
-            capture_output=True, text=True, check=True,
-        )
-        p_streams = json.loads(probe.stdout).get("streams") or []
-        v_s = next((s for s in p_streams if s.get("codec_type") == "video"), None)
-        a_s = next((s for s in p_streams if s.get("codec_type") == "audio"), None)
-        if not v_s or not a_s:
-            raise RuntimeError("Post-mux QA failed: missing video or audio stream.")
-        pw, ph = int(v_s.get("width") or 0), int(v_s.get("height") or 0)
-        def _p_rate(rs):
-            s = str(rs or "0/1")
-            if "/" in s:
-                n, d = s.split("/", 1)
-                return (float(n or 0) / float(d or 1)) if float(d or 0) > 0 else 0.0
-            return float(s or 0)
-        afps, rfps = _p_rate(v_s.get("avg_frame_rate")), _p_rate(v_s.get("r_frame_rate"))
-        if pw != WIDTH or ph != HEIGHT or afps < 59.5 or rfps < 59.5:
-            raise RuntimeError(f"Post-mux QA failed: mandatory {WIDTH}x{HEIGHT} @ 60fps required, got {pw}x{ph} @ avg={afps:.2f}fps r={rfps:.2f}fps")
-        print(f"[VideoGen QA PASS] {final_video_path}: {pw}x{ph} @ {afps:.2f}fps (r={rfps:.2f}), audio=ok", flush=True)
+            vdir = target_prompt.get("visual_direction") if isinstance(target_prompt.get("visual_direction"), dict) else {}
+            episode_data = {
+                "title": concept_title,
+                "badge": str(target_prompt.get("badge") or f"MIND LAB · {str(target_prompt.get('pillar') or 'PSYCHOLOGY').replace('_', ' ').upper()}")[:34],
+                "accent": str(vdir.get("accent") or "#38bdf8"),
+                "accent2": str(vdir.get("accent2") or "#a855f7"),
+                "hotColor": str(vdir.get("hotColor") or "#f43f5e"),
+                "duration_sec": voice_data["duration_sec"],
+                "beats": voice_data["beats"],
+                "words": voice_data["words"],
+                "debate_question": str(target_prompt.get("debate_question") or "Did you recognize yourself in this?"),
+            }
+
+            scene_js, director_notes, attempt_used = cce.generate_episode_scene_js(
+                engine=engine,
+                target_prompt=target_prompt,
+                episode_data=episode_data,
+                insight_context=insight_ctx,
+                self_rules=self_rules,
+            )
+            with open(js_scene_path, "w", encoding="utf-8") as jf:
+                jf.write(scene_js)
+
+            render_meta = cce.render_episode_mp4(
+                scene_js=scene_js,
+                episode_data=episode_data,
+                mastered_wav_path=wav_path,
+                out_mp4_path=final_video_path,
+            )
+            duration_sec = round(float(render_meta.get("duration_sec") or voice_data["duration_sec"]), 2)
+            gen_mode = f"cinema_mind_60fps_attempt_{attempt_used}"
+            extra_record_fields = {
+                "production_mode": "cinema_mind_60fps",
+                "pillar": str(target_prompt.get("pillar") or "dark_psychology"),
+                "voice": voice_data["voice"],
+                "audio_mood": audio_mood,
+                "word_count": len(voice_data["words"]),
+            }
+        else:
+            duration_sec = clamp_int(target_prompt.get("duration_sec", 18), 14, 22)
+            print(f"[VideoGen] Legacy 2D Physics | Pair={args.channel_pair} | Prompt='{prompt_id}' ({concept_title}) | {duration_sec}s @ {FPS}fps", flush=True)
+
+            # NEVER silently upload a generic fallback loop (guarantees 100% unique bespoke videos only)
+            scene_mod, scene_state, director_notes, attempt_used, viral_title, viral_caption = generate_bespoke_scene_with_self_heal(
+                engine=engine,
+                target_prompt=target_prompt,
+                insight_context=insight_ctx,
+                self_rules=self_rules,
+                duration_sec=duration_sec,
+                module_path=module_path,
+            )
+            gen_mode = f"gemini_runtime_code_attempt_{attempt_used}"
+
+            ffmpeg_video_cmd = [
+                "ffmpeg",
+                "-y",
+                "-f", "rawvideo",
+                "-vcodec", "rawvideo",
+                "-pix_fmt", "rgb24",
+                "-s", f"{WIDTH}x{HEIGHT}",
+                "-r", str(FPS),
+                "-i", "-",
+                "-an",
+                "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                "-c:v", "libx264",
+                "-profile:v", "high",
+                "-level:v", "4.2",
+                "-pix_fmt", "yuv420p",
+                "-fps_mode", "cfr",
+                "-r", str(FPS),
+                "-g", str(FPS),
+                "-keyint_min", str(FPS),
+                "-sc_threshold", "0",
+                "-bf", "2",
+                "-refs", "3",
+                "-video_track_timescale", "60000",
+                "-crf", "19",
+                "-maxrate", "4800k",
+                "-bufsize", "9600k",
+                "-preset", "medium",
+                "-colorspace", "bt709",
+                "-color_primaries", "bt709",
+                "-color_trc", "bt709",
+                raw_video_path,
+            ]
+            proc = subprocess.Popen(ffmpeg_video_cmd, stdin=subprocess.PIPE)
+            try:
+                total_frames = duration_sec * FPS
+                for f in range(total_frames):
+                    u = f / float(total_frames)
+                    t_sec = f / float(FPS)
+                    frame_rgb = scene_mod.render_frame(u, t_sec, WIDTH, HEIGHT, scene_state)
+                    proc.stdin.write(np.ascontiguousarray(frame_rgb, dtype=np.uint8).tobytes())
+            finally:
+                if proc.stdin:
+                    try:
+                        proc.stdin.close()
+                    except Exception:
+                        pass
+
+            ret = proc.wait()
+            if ret != 0:
+                raise RuntimeError(f"FFmpeg raw video encoding failed with exit code {ret}")
+
+            if scene_mod is not None:
+                print("[VideoGen] Synthesizing AI-coded stereo audio...", flush=True)
+                stereo_audio = scene_mod.render_audio(duration_sec, SAMPLE_RATE, scene_state)
+                write_stereo_wav(stereo_audio, wav_path)
+
+            mux_cmd = [
+                "ffmpeg",
+                "-y",
+                "-i", raw_video_path,
+                "-i", wav_path,
+                "-c:v", "copy",
+                "-c:a", "aac",
+                "-ar", "48000",
+                "-ac", "2",
+                "-b:a", "128k",
+                "-shortest",
+                "-video_track_timescale", "60000",
+                "-movflags", "+faststart",
+                final_video_path,
+            ]
+            subprocess.run(mux_cmd, check=True)
+
+            # Post-mux hard ffprobe QA gate: mandatory 720x1280 @ 60fps + audio stream
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_streams", "-of", "json", final_video_path],
+                capture_output=True, text=True, check=True,
+            )
+            p_streams = json.loads(probe.stdout).get("streams") or []
+            v_s = next((s for s in p_streams if s.get("codec_type") == "video"), None)
+            a_s = next((s for s in p_streams if s.get("codec_type") == "audio"), None)
+            if not v_s or not a_s:
+                raise RuntimeError("Post-mux QA failed: missing video or audio stream.")
+            pw, ph = int(v_s.get("width") or 0), int(v_s.get("height") or 0)
+            def _p_rate(rs):
+                s = str(rs or "0/1")
+                if "/" in s:
+                    n, d = s.split("/", 1)
+                    return (float(n or 0) / float(d or 1)) if float(d or 0) > 0 else 0.0
+                return float(s or 0)
+            afps, rfps = _p_rate(v_s.get("avg_frame_rate")), _p_rate(v_s.get("r_frame_rate"))
+            if pw != WIDTH or ph != HEIGHT or afps < 59.5 or rfps < 59.5:
+                raise RuntimeError(f"Post-mux QA failed: mandatory {WIDTH}x{HEIGHT} @ 60fps required, got {pw}x{ph} @ avg={afps:.2f}fps r={rfps:.2f}fps")
+            print(f"[VideoGen QA PASS] {final_video_path}: {pw}x{ph} @ {afps:.2f}fps (r={rfps:.2f}), audio=ok", flush=True)
 
         ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
         drive_filename = f"{args.channel_pair}_{prompt_id}_{ts_tag}.mp4"
@@ -740,6 +830,7 @@ def main():
             "drive_live_count": len(live_drive_files),
             "drive_live_files": live_drive_files,
             "created_at": datetime.now(timezone.utc).isoformat(),
+            **extra_record_fields,
         }
 
         with open("video_generation_output.json", "w", encoding="utf-8") as f:

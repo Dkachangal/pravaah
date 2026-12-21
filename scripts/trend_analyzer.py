@@ -65,10 +65,8 @@ def derive_search_terms(niche):
         queries.append(f"{' '.join(t[:2])} #shorts")
     if len(t) >= 3:
         tail = t[1:4]
-        queries.append(" ".join(tail) + ("" if "satisfying" in tail else " satisfying") + " viral")
+        queries.append(" ".join(tail) + " viral shorts")
     tags = [a + b for a, b in zip(t, t[1:])]
-    if "satisfying" in t:
-        tags.insert(0, "oddlysatisfying")
     tags += [w for w in t if w != "oddly" and len(w) >= 4]
     return list(dict.fromkeys(queries))[:3], list(dict.fromkeys(tags)) or ["trending"]
 
@@ -493,9 +491,9 @@ def _post_callback(worker, secret, payload):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--channel-pair", default=env("INPUT_CHANNEL_PAIR") or "pair1")
-    ap.add_argument("--niche", default=env("INPUT_NICHE") or "oddly satisfying flat 2D physics simulations, ball races, harmonic waves and musical ASMR shorts")
+    ap.add_argument("--niche", default=env("INPUT_NICHE") or "dark psychology, hidden human behavior, cognitive biases, neuroscience & interactive mind experiments")
     ap.add_argument("--instructions", default=env("INPUT_INSTRUCTIONS") or
-                    "Combine live viral trends and our channel insights to design original 16-20s 720x1280 60fps FLAT 2D luminous physics & satisfying pattern blueprints with strong viewer hooks.")
+                    "Combine live viral trends and our channel insights to author completely original, un-skippable voice-narrated 60fps editorial motion-graphics episodes about the human mind, hidden psychology, and interactive cognitive perception.")
     ap.add_argument("--count", type=int, default=int(env("INPUT_COUNT", "3") or 3))
     a = ap.parse_args()
     count = max(1, min(6, a.count))
@@ -540,11 +538,12 @@ def main():
     self_rules = brain.get("self_rules") or []
     active_exps = [e for e in (brain.get("experiments") or []) if isinstance(e, dict) and e.get("status") == "active"]
 
-    prompt = f"""You are an elite viral short-form content strategist & 2D physics game/pattern designer for Pravaah Pair 1 (@loop.smooth).
+    prompt = f"""You are the Executive Producer, Behavioral Psychologist & 10M-View Short-Form Scriptwriter for Pravaah Pair 1 (@loop.smooth — "THE HUMAN MIND LAB").
 DATE (UTC): {datetime.now(timezone.utc):%Y-%m-%d}
 CHANNEL PAIR: {a.channel_pair}
 NICHE: {a.niche}
 INSTRUCTIONS: {a.instructions}
+GENERATE EXACTLY {count} COMPLETELY UNIQUE, HIGH-VIRAL-POTENTIAL EPISODE BLUEPRINTS!
 
 BRAIN'S SELF-LEARNED VIRAL RULES (strictly obey): {json.dumps(self_rules, ensure_ascii=False)[:1400]}
 BRAIN'S ACTIVE EXPERIMENTS TO TEST: {json.dumps(active_exps, ensure_ascii=False)[:1000]}
@@ -552,41 +551,50 @@ OUR CHANNEL'S INSIGHT FINDINGS (apply strictly — double down on winners, elimi
 OUR CHANNEL'S RECENT TOP & WORST VIDEOS: {json.dumps(perf_summary, ensure_ascii=False)[:1200]}
 ACTIVE STRATEGY (winners, kill list): {json.dumps(strategy_pair, ensure_ascii=False)[:1600]}
 LIVE VIRAL YOUTUBE SHORTS (by views/hour): {json.dumps(yt[:12], ensure_ascii=False)[:3200]}
-LIVE INSTAGRAM REELS SIGNALS: {json.dumps(ig[:10], ensure_ascii=False)[:2000] if ig else "unavailable this run - rely on your knowledge of current Reels trends in this niche"}
+LIVE INSTAGRAM REELS SIGNALS: {json.dumps(ig[:10], ensure_ascii=False)[:2000] if ig else "unavailable this run - rely on your knowledge of current viral Reels psychology & mind-hack trends"}
 SEARCH AUTOCOMPLETE (what people search right now): {json.dumps(auto, ensure_ascii=False)[:900]}
 WEB/NEWS/REDDIT TRENDS: {json.dumps(web[:15], ensure_ascii=False)[:1800]}
 BRAIN CONTEXT: {str(brain.get("consciousness", ""))[:1000]}
-ALL PAST CONCEPTS (ZERO SIMILARITY ALLOWED — NEVER REPEAT ANY MECHANIC, PALETTE, OR MOTIF):
+ALL PAST CONCEPTS (ZERO REPETITION — NEVER REPEAT ANY TOPIC, ANGLE, OR HOOK):
 {json.dumps(recent_titles, ensure_ascii=False)}
 
-STRICT FLAT-2D RULE & ANTI-3D BAN (CRITICAL — READ CAREFULLY!):
-- Pair 1 is **100% PURE FLAT 2D** rendered at 720x1280 @ 60 FPS with our **Cinema-2D v4 Dopamine Engine** (`PhysicsWorld2D` with fast spatial-hash `O(N)` zero-overlap collisions supporting up to 250+ orbs, `grow_on_bounce`, `speed_boost_on_bounce`, **breakable HP neon blocks** `add_block`, **teleport vortex portals** `add_portal`, rotating paddles/spinners `add_spinner`, flashing pegs, maze/funnel walls, rotating slotted rings, auto impact shockwaves `draw_shockwave`, **floating impact micro-callouts** `spawn_callout`/`draw_callout`, neon `ParticleBurstSystem`, continuous glowing `draw_velocity_ribbon` comet trails, climax `apply_camera_shake` + `draw_vignette_pulse`, Apple-Watch-style live `draw_progress_arc` / `draw_scoreboard` / `draw_heading` / **finale debate banner** `draw_winner_banner(headline, color, subtitle=debate_question)`, and **Harmonic Melody Sequencer** `mixer.play_melody_note` with warm deep timbres `jelly`, `handpan`, `pluck`, `bass_drop`, `marimba`, `kalimba`, `piano`, `thock` + 10 catchy motifs + risers + chords!).
-- **STRICTLY FORBIDDEN (ZERO TOLERANCE)**: NEVER pitch 3D objects, fake 3D perspective/projection, gyroscopes, toruses, 3D valves, 3D crystals/prisms, raymarched shaders, or orbiting cameras! Flat 2D looks 10x cleaner, sharper, and goes 10x more viral!
-- **FULL-FRAME 9:16 COMPOSITION**: Action MUST span 75%+ of the vertical 720x1280 screen (top cool heading/scoreboard at y=44..185, full active 2D playfield/pattern from y=200 to y=1220) — NEVER a tiny floating shape surrounded by empty space!
+WHAT OUR BRAND-NEW PAIR 1 STUDIO ENGINE CAN PRODUCE (720x1280 @ 60 FPS EDITORIAL CINEMA):
+- **Studio Neural Voiceover (`edge-tts`) + Word-Synced Glowing Karaoke Captions**: Exact millisecond word sync using voices: `andrew` (warm hypnotic male), `brian` (deep calm documentary), `christopher` (dark noir intense), `steffan` (crisp investigative), `ava` (velvet intelligent female), `emma` (late-night reflective female), `ryan` (sharp British authority), `william` (punchy storyteller).
+- **48 kHz Stereo Cinema Sound Design**: Atmospheric dark-ambient score (`dark_cinematic`, `hypnotic_pulse`, `tension_thriller`, `warm_reflective`, `neon_mystery`, `focus_tick`) + beat-synced Foley SFX (`sub_drop`, `whoosh`, `heartbeat`, `riser`, `tick`, `chime`, `boom`).
+- **Bespoke 60 FPS Vector Motion Graphics (`CinemaKit` HTML5 Canvas)**: Expressive Kurzgesagt-meets-Dan-Koe noir silhouettes/characters (`drawPerson`), dark-mode animated smartphone chats (`drawPhoneChat`), glowing neural brains with firing synapses (`drawBrain`), hypnotic tracking eyes (`drawEye`), live optical/fixation brain tests (`drawOpticalTarget`), ECG heartbeats (`drawECG`), countdown clocks (`drawClock`), social network graphs (`drawNetwork`), frosted editorial stat/reveal cards (`drawCard`), spotlights, and custom Canvas vector animations!
 
-VIRAL HOOK, STORY ARC & INFINITE VARIETY (ZERO HARDCODING — THINK LIKE A 10M-VIEW CREATOR!):
-1. **0.2-Second Human Curiosity Stakes (KILL BORING TEXTBOOK CONCEPTS!)**:
-   - **BANNED TITLE STYLE**: NEVER write clinical textbook titles like *"Harmonic Kinetic Wave Phase Synchronization"* or *"Dual Gravity Spiral Splitter | ASMR Satisfying Loop"*. Nobody scrolling stops for a physics paper title!
-   - **VIRAL CREATOR STYLE**: Every concept MUST present an instant, unmistakable visual bet or escalating rule a viewer understands in 0.2 seconds (e.g., *"Can 1 ball smash through a 40-HP neon fortress in 17s?"*, *"Portal bounce multiplies balls until the arena explodes"*, *"Every bounce makes it 8% bigger"*, *"Cyan vs Coral: break the barrier first to win"*, *"1 ball splits into 200 rainbow orbs — which bin fills first?"* — these are ONLY sparks; invent 100% original concepts driven by the Live Trends + Insights above!).
-2. **Cinema-Grade Dopamine Escalation & On-Screen 1.8s YouTube Shorts Finale Payoff**: Frame 0 MUST ALREADY have bright luminous motion & high contrast. Every 2-3 seconds MUST visibly escalate (HP blocks shattering with floating `"+1"`/`"BREAK!"` callouts, portal warps, balls growing/multiplying, rings shattering with vignette pulse & shockwaves, scores neck-and-neck) into an unmistakable jaw-dropping climax in the final 1.8 seconds with **`draw_winner_banner(headline, color, subtitle=debate_question)`** (so YouTube Shorts viewers who never read descriptions still see an instant debate trigger to comment, like & rewatch >100% AVP!).
-3. **Punchy On-Screen Hook Typography**: Include a short, ultra-readable 2-5 word `screen_heading` stating the exact viral bet (`"EVERY BOUNCE = BIGGER"`, `"CAN IT BREAK 40 HP?"`, `"PORTAL CHAOS: WHO WINS?"`, `"WAIT FOR 0:15..."`) + optional `heading_subtitle` + `heading_style` (`"cyber"|"gold"|"fire"|"emerald"|"rainbow"`), plus `finale_callout` (`"CYAN BY 0.04s — DID YOU PICK IT?"`). Use `use_scoreboard: true` for team races!
-4. **Addictive Bounce-Synced Melody Audio (48 kHz Studio ASMR)**: Pair every bounce/escape/block-break/warp with our **Harmonic Melody Sequencer** (`motif`: `"euphoria"|"tension_climb"|"cyber_pulse"|"royal_chimes"|"dream_cascade"|"boss_drop"|"arcade_rush"|"midnight_synth"|"neon_arpeggio"|"victory_fanfare"`) + lush tactile timbre (`jelly`, `handpan`, `pluck`, `bass_drop`, `marimba`, `kalimba`, `piano`, `harp`, `thock` — prefer warm/deep resonant timbres over harsh shrill clinks!) + sub-bass anchor + pre-climax riser + finale chord!
-5. **100% Uniqueness & Mandatory Trends x Insights Fusion**: Zero overlap in mechanic, visual layout, or palette with `ALL PAST CONCEPTS` OR with other blueprints in this batch. EVERY concept MUST fuse BOTH (a) a specific live Trends signal AND (b) a verified Channel Insight (winner mechanic, optimal duration, or active experiment).
-6. **Platform-Native Viral Packaging (PROVEN 9.2x IG BREAKOUT!)**: NEVER write *"Send this to someone who needs a brain reset!"* or textbook titles. For every blueprint, craft:
-   - `yt_title`: punchy human-creator curiosity/tension title (<=78 chars, natural, 0-1 emoji, ends with `#Shorts` — e.g. `"Can 1 Orb Smash a 40-HP Fortress? 💥 #Shorts"` or `"Every Portal Doubles the Balls ⚡ #Shorts"`).
-   - `caption`: MUST open on Line 1 (under 70 chars!) with a sharp **question hook** tailored to THIS exact video's stakes/sound/winner (e.g., `"Be honest — did you pick Cyan or Coral before 0:04? 👇"`, `"Did you think it would break the last wall before 0:16? 👀"`) — strictly ZERO `#Shorts` and ZERO recycled spam!
+VIRAL 10M-VIEW CREATIVE RULES (ZERO HARDCODING — THINK LIKE AN ELITE HUMAN CREATOR!):
+1. **ZERO BOUNCING BALLS / ZERO SILENT PHYSICS LOOPS**: Pair 1 permanently pivoted away from silent physics loops! Every episode is a **voice-narrated, high-emotion, personally relatable Human Mind / Dark Psychology / Hidden Social Dynamics / Neuroscience / Interactive Perception Experiment** Short!
+2. **0.5-SECOND PERSONAL GUT-PUNCH HOOK**: Speak directly to `"you"` in Sentence 1 with something the viewer secretly experiences or MUST test right now — zero textbook intros, zero `"In this video..."`, zero generic filler!
+3. **TIGHT 4–5 BEAT STORY ARC (58–82 WORDS TOTAL → ~22–32 SECONDS)**:
+   - Beat 0 (`hook`): Shocking personal observation or live 5-second perception test setup (10–15 words).
+   - Beat 1 (`escalation`): Real-world everyday proof (e.g., a text left on `"Seen"`, a 3-second pause in conversation, a late-night habit, or the live visual test unfolding) (14–18 words).
+   - Beat 2 (`mechanism`): The hidden neuroscience / psychological effect / named bias that explains WHY it happens (15–20 words).
+   - Beat 3 (`twist` / `payoff`): The unforgettable plot-twist mirror + **SEAMLESS NARRATIVE LOOP BRIDGE** whose final 4–6 words flow grammatically straight back into Beat 0's first words (driving 115%+ AVP rewatches!).
+4. **DIVERSE ANGLES ACROSS THIS BATCH**: Every blueprint in this batch MUST explore a completely different sub-pillar (e.g., 1 dark psychology / social defense, 1 neuroscience of everyday habits/mind, 1 live interactive optical/perception or body-language decoder — freely chosen from live Trends + Insights!).
+5. **PLATFORM-NATIVE PACKAGING (DRIVES REAL COMMENTS & SHARES!)**:
+   - `yt_title`: punchy human curiosity/personal title <=78 chars, 0–1 emoji, ending with `#Shorts` (NEVER clinical jargon!).
+   - `caption` (Instagram Reels): MUST open on Line 1 (<75 chars) with a sharp personal question or challenge tailored to THIS episode (e.g., `"Be honest — have you ever caught yourself doing this? 👇"` or `"Did the rings vanish for you or did your brain fight it?"`) — strictly ZERO `#Shorts` and ZERO `"brain reset"` spam!
 
-Return ONLY one valid JSON object with this schema:
+Return ONLY one valid JSON object matching this exact schema:
 {{"channel_pair":"{a.channel_pair}","niche":"{a.niche}",
-"trend_summary":"3-4 sentences synthesizing live trends + our channel insights and what bold viral hooks we are testing",
-"winning_patterns":{{"hooks":[""],"visual_mechanics":[""],"audio_triggers":[""],"optimal_duration_sec":17}},
-"content_prompts":[{{"prompt_id":"unique-kebab-case-id","concept_title":"Punchy human concept name (no sci-fi jargon)","yt_title":"Punchy YT Shorts curiosity title <=78 chars #Shorts","production_mode":"flat_2d_physics_60fps","duration_sec":17,
-"fps":60,"resolution":"720x1280","screen_heading":"2-5 PUNCHY WORDS OR EMPTY","heading_subtitle":"OPTIONAL SHORT SUBTITLE OR EMPTY","heading_style":"cyber|gold|fire|emerald|rainbow","use_scoreboard":false,"finale_callout":"PUNCHY 1.8s ON-SCREEN FINALE HEADLINE | SHORT DEBATE QUESTION FOR COMMENTS",
-"visual_spec":{{"scene_concept":"0.2s scroll-stop viral bet & visual hook","physics_and_layout_2d":"exact flat 2D layout spanning y=200..1220 (walls, pegs, breakable HP blocks, teleport portals, spinners, rings, bins, grow/speed escalation, or 200-orb avalanche)","glow_and_trail_design":"neon palette, velocity ribbons, floating impact callouts, shockwaves, spark bursts, vignette pulse, camera shake","escalation_and_climax":"exact progression from 0s -> mid -> jaw-dropping finale with 1.8s draw_winner_banner debate reveal",
-"background_style":"deep obsidian midnight gradient","color_palette":["#hex","#hex","#hex","#hex","#hex"]}},
-"audio_spec":{{"timbre":"jelly|handpan|pluck|bass_drop|marimba|kalimba|piano|harp|thock","melody_motif":"euphoria|tension_climb|cyber_pulse|royal_chimes|dream_cascade|boss_drop|arcade_rush|midnight_synth|neon_arpeggio|victory_fanfare","scale":"pentatonic|minor_pentatonic|major|lydian|dorian|hirajoshi","sync_rule":"exact physical event -> melody progression + riser + finale chord mapping"}},
-"caption":"MUST open on Line 1 with a specific viewer question hook tailored to this video (ZERO #Shorts, ZERO brain-reset spam)","hashtags":["#a","#b","#c","#d","#e","#f"],
-"trend_reference":"exact Live Trend signal + exact Channel Insight finding combined to invent this concept"}}]}}
+"trend_summary":"3-4 sentences synthesizing live psychology/mind trends + our channel insights and what bold creative angles we are testing",
+"winning_patterns":{{"hooks":[""],"visual_mechanics":[""],"audio_triggers":[""],"optimal_duration_sec":26}},
+"content_prompts":[{{"prompt_id":"unique-kebab-case-id","concept_title":"Punchy human episode title","yt_title":"Punchy YT Shorts curiosity title <=78 chars #Shorts","production_mode":"cinema_mind_60fps","pillar":"dark_psychology|social_dynamics|interactive_mind_test|neuroscience_habit|body_language|cognitive_bias|game_theory","badge":"2-4 WORD TOP PILL LABEL","duration_sec":26,"fps":60,"resolution":"720x1280",
+"voice_persona":"andrew|brian|christopher|steffan|ava|emma|ryan|william","voice_rate":"+3%","audio_mood":"dark_cinematic|hypnotic_pulse|tension_thriller|warm_reflective|neon_mystery|focus_tick",
+"hook_line":"Exact spoken opening hook sentence",
+"loop_bridge":"How the final words loop seamlessly back into Beat 0",
+"debate_question":"Short personal comment-trigger question displayed on finale card",
+"script_beats":[
+  {{"id":"hook","spoken":"10-15 punchy spoken words","visual_cue":"Exact editorial vector visual metaphor to animate on 720x1280 canvas","sfx":"sub_drop|whoosh|heartbeat|riser|tick|chime|boom","emphasis_words":["word1","word2"],"mood":"opening_tension"}},
+  {{"id":"escalation","spoken":"14-18 spoken words","visual_cue":"Distinct animated scene (e.g. phone chat, crowd drift, eye scan, clock)","sfx":"whoosh","emphasis_words":["word1","word2"],"mood":"relatable_proof"}},
+  {{"id":"mechanism","spoken":"15-20 spoken words","visual_cue":"Distinct visual explaining the brain/psychology mechanism (e.g. glowing brain, ECG, network graph)","sfx":"heartbeat","emphasis_words":["word1","word2"],"mood":"revelation"}},
+  {{"id":"twist","spoken":"14-18 spoken words ending on a seamless grammatical bridge back into Beat 0","visual_cue":"Climactic visual mirror + editorial reveal card with debate_question","sfx":"boom","emphasis_words":["word1","word2"],"mood":"payoff"}}
+],
+"visual_direction":{{"accent":"#38bdf8","accent2":"#a855f7","hotColor":"#f43f5e","backdrop_style":"noir_nebula|grid|lab|radar|spotlight","visual_arc":"2 sentences describing the color/camera progression across beats"}},
+"caption":"Line-1 sharp personal question hook for IG Reels (ZERO #Shorts, ZERO brain-reset spam)",
+"hashtags":["#psychology","#darkpsychology","#humanbehavior","#mindset","#neuroscience","#reels"],
+"trend_reference":"Exact Live Trend signal + Channel Insight combined to invent this episode"}}]}}
 """
     try:
         analysis = call_gemini(prompt, max_retries_per_model=2, timeout=180, use_search=env("TREND_USE_SEARCH") == "1")

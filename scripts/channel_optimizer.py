@@ -154,8 +154,8 @@ CHANNEL WINNING FORMULAS: {json.dumps(winners, ensure_ascii=False)[:800]}
 
 Rewrite the title, description, and tags to maximize 0.2s scroll-stop curiosity, rewatches, and comments.
 STRICT RULES:
-- KILL clinical sci-fi/textbook jargon (NO "Harmonic Kinetic Phase Synchronization" or boring "| ASMR Satisfying Loop" templates!).
-- Title MUST be <= 82 chars, punchy human-creator curiosity/stakes (e.g., "Wait for the final bounce... 🤯 #Shorts" or "Can 1 ball break every ring? ⚡ #Shorts"), 0-1 emoji, faithful to the video, ending with `#Shorts`.
+- KILL clinical/textbook jargon (NO boring academic titles or "| ASMR Satisfying Loop" templates!).
+- Title MUST be <= 82 chars, punchy human-creator personal curiosity/stakes faithful to the actual video (e.g. "Why people pull away silently... 🧠 #Shorts" or "Your brain fails this 5-second test 👀 #Shorts"), 0-1 emoji, ending with `#Shorts`.
 - Description MUST open with a crisp viewer question hook + 6-8 clean hashtags (ZERO "Send this to someone who needs a brain reset!" spam!).
 - Tags: 8-12 concise search keywords (no # prefix).
 

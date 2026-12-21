@@ -246,26 +246,28 @@ def _synthesize_native_packaging(concept, base_caption, prompt_rec, hashtags, ch
     try:
         engine = GeminiEngine()
         visual_spec = prompt_rec.get("visual_spec") if isinstance(prompt_rec.get("visual_spec"), dict) else {}
-        audio_spec = prompt_rec.get("audio_spec") if isinstance(prompt_rec.get("audio_spec"), dict) else {}
-        screen_heading = str(prompt_rec.get("screen_heading") or "")
-        prompt = f"""You are an elite viral short-form packaging strategist for {channel_pair} (@loop.smooth).
-Craft platform-native, high-engagement metadata for this exact 60fps 2D physics/ASMR video:
+        visual_dir = prompt_rec.get("visual_direction") if isinstance(prompt_rec.get("visual_direction"), dict) else {}
+        hook_line = str(prompt_rec.get("hook_line") or prompt_rec.get("screen_heading") or "")
+        debate_q = str(prompt_rec.get("debate_question") or "")
+        pillar = str(prompt_rec.get("pillar") or "human psychology & mind")
+        prompt = f"""You are an elite viral short-form packaging strategist for {channel_pair} (@loop.smooth — The Human Mind Lab).
+Craft platform-native, high-engagement metadata for this exact 60fps editorial motion-graphics episode:
 - CONCEPT TITLE: {concept}
-- SCREEN HEADING: {screen_heading or "(none)"}
-- SCENE MECHANIC: {str(visual_spec.get("scene_concept") or "")[:240]}
-- CLIMAX/PAYOFF: {str(visual_spec.get("escalation_and_climax") or "")[:240]}
-- AUDIO DESIGN: {str(audio_spec.get("timbre") or "")} / {str(audio_spec.get("scale") or "")}
+- PILLAR / ANGLE: {pillar}
+- OPENING HOOK: {hook_line or "(none)"}
+- DEBATE / COMMENT QUESTION: {debate_q or "(none)"}
+- VISUAL DIRECTION: {str(visual_dir.get("visual_arc") or visual_spec.get("scene_concept") or "")[:240]}
 - EXISTING DRAFT CAPTION: {base_caption[:260]}
 - HASHTAGS: {" ".join(hashtags[:10])}
 
 STRICT RULES:
 1. BANNED CLICHES: NEVER write "Send this to someone who needs a brain reset" or generic filler!
 2. YouTube Shorts (`yt_title`, `yt_description`):
-   - `yt_title`: <= 86 chars, punchy curiosity gap faithful to this exact video, ending with `#Shorts`.
-   - `yt_description`: 1-2 short punchy lines + a natural viewer question + clean hashtags.
+   - `yt_title`: <= 82 chars, punchy personal curiosity hook faithful to this exact episode, ending with `#Shorts`.
+   - `yt_description`: 1-2 short punchy lines + a sharp personal viewer question + clean hashtags.
 3. Instagram Reels (`ig_caption`):
    - Strictly ZERO `#Shorts` or `#Short` anywhere!
-   - Open with a sharp 1-line scroll-stop comment/prediction/timestamp/sound-rating hook tailored to THIS exact visual mechanic (drives real comments & shares). Put hashtags ONCE at the end (no duplicate hashtag blocks).
+   - Open on Line 1 (<75 chars) with a sharp personal question or mirror challenge tailored to THIS exact episode (drives real comments & shares). Put hashtags ONCE at the end (no duplicate hashtag blocks).
 
 Return ONLY valid JSON:
 {{"yt_title": "...", "yt_description": "...", "ig_caption": "..."}}"""

@@ -29,7 +29,7 @@ concurrency:
 jobs:
   render-and-store:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -39,14 +39,23 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install FFmpeg and fonts
+      - name: Install FFmpeg and typography fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-liberation fonts-noto-core
           ffmpeg -version | head -n 1
 
-      - name: Install Python dependencies
-        run: pip install --quiet --upgrade pip && pip install --quiet numpy scipy pillow opencv-python-headless requests cryptography
+      - name: Install Python dependencies & verify headless Chrome
+        run: |
+          pip install --quiet --upgrade pip
+          pip install --quiet numpy scipy pillow opencv-python-headless requests cryptography edge-tts playwright
+          if command -v google-chrome >/dev/null 2>&1; then
+            echo "Using preinstalled $(google-chrome --version)"
+          elif command -v chromium >/dev/null 2>&1; then
+            echo "Using preinstalled $(chromium --version)"
+          else
+            python -m playwright install chromium --with-deps
+          fi
 
       - name: Preflight environment check
         env:
@@ -73,7 +82,7 @@ jobs:
           print("[Preflight] Required secrets present.")
           EOF
 
-      - name: Generate Runtime Code, Render 720p Loop & Upload to Google Drive
+      - name: Generate Voice, Bespoke 60fps Cinema Scene, Render 720p & Upload to Google Drive
         env:
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -96,16 +105,17 @@ jobs:
       - name: Verify rendered output files
         if: always()
         run: |
-          ls -lh *.mp4 video_generation_output.json /tmp/gen_scene_*.py 2>/dev/null || true
+          ls -lh *.mp4 video_generation_output.json /tmp/gen_scene_*.js /tmp/gen_scene_*.py 2>/dev/null || true
 
       - name: Upload rendered video, generated code & metadata artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rendered-loop-${{ inputs.channel_pair || 'pair1' }}-${{ github.run_number }}
+          name: rendered-episode-${{ inputs.channel_pair || 'pair1' }}-${{ github.run_number }}
           path: |
             *.mp4
             video_generation_output.json
+            /tmp/gen_scene_*.js
             /tmp/gen_scene_*.py
           retention-days: 7
           if-no-files-found: ignore
