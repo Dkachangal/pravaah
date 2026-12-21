@@ -366,7 +366,16 @@ def extract_json(text):
 
 def valid(d):
     cp = d.get("content_prompts") if isinstance(d, dict) else None
-    return bool(cp) and all(isinstance(p, dict) and p.get("concept_title") and p.get("visual_spec") for p in cp)
+    return bool(cp) and all(
+        isinstance(p, dict)
+        and p.get("concept_title")
+        and (
+            (isinstance(p.get("script_beats"), list) and len(p["script_beats"]) >= 2)
+            or p.get("visual_direction")
+            or p.get("visual_spec")
+        )
+        for p in cp
+    )
 
 
 def call_gemini(prompt, max_retries_per_model, timeout, use_search):
@@ -454,7 +463,7 @@ def _filter_novel_prompts(prompts, existing_titles):
         if not isinstance(p, dict) or not p.get("concept_title"):
             continue
         title = str(p.get("concept_title", ""))
-        scene = str((p.get("visual_spec") or {}).get("scene_concept", ""))[:140]
+        scene = str(p.get("hook_line") or (p.get("visual_direction") or {}).get("visual_arc") or (p.get("visual_spec") or {}).get("scene_concept") or "")[:140]
         cur = _concept_tokens(f"{title} {scene}")
         dup = False
         for prev in seen_sets:
