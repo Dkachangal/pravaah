@@ -1285,7 +1285,7 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
     }
 
 
-def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note=""):
+def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="", brain_context=None):
     """Uses Gemini to derive strictly grounded, brutal cause-and-effect viral growth conclusions."""
     yt_digest, ig_digest, deterministic_matrices = _build_llm_digest(yt_data, ig_data, channel_pair=channel_pair)
     pair_label = (
@@ -1294,6 +1294,18 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
         else ("Pair 2 (Bouncy 3D harmonic particle-sheet wave & polyphonic ASMR - @balls.bouncy)" if channel_pair == "pair2" else channel_pair)
     )
 
+    bc = brain_context if isinstance(brain_context, dict) else {}
+    active_rules = [str(r).strip() for r in (bc.get("self_rules") or []) if str(r).strip()][:16]
+    active_kills = [str(k).strip() for k in (bc.get("kill_list") or []) if str(k).strip()][:10]
+    rules_block = ""
+    if active_rules or active_kills:
+        rules_block = (
+            "\nACTIVE BRAIN SELF-RULES & CREATIVE BANS (MUST STRICTLY OBEY — NEVER CONTRADICT OR RE-INTRODUCE BANNED SOUNDS/STYLES):\n"
+            + (f"- SELF RULES:\n  " + "\n  ".join(f"* {r}" for r in active_rules) + "\n" if active_rules else "")
+            + (f"- CURRENT KILL LIST:\n  " + "\n  ".join(f"* {k}" for k in active_kills) + "\n" if active_kills else "")
+            + "CRITICAL: If an active self_rule bans sharp/high-frequency/metallic/crystal/bell clinks or favors deep jelly/rubber/bubble/handpan/marimba acoustics, NEVER recommend banned sounds in `next_trend_analyzer_directive`, `winning_formulas`, or `creative_experiments` — even if an older historical video used them! Extract transferable pacing/contrast/timing lessons instead.\n"
+        )
+
     pair_rules = (
         """PAIR 1 SPECIFIC CONSTRAINTS (@loop.smooth — Cinema-2D v3):
 - Pair 1 uses a 100% FLAT 2D luminous physics/kinetics engine (NEVER prescribe 3D, mobius strips, spheres, or gyroscopes).
@@ -1301,10 +1313,10 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
 - Never recommend static/slow loops or generic spam captions ("brain reset", "send this to someone")."""
         if channel_pair == "pair1"
         else """PAIR 2 SPECIFIC CONSTRAINTS (@balls.bouncy — EXTENDED UNIQUENESS LAW):
-- Pair 2 has 18 visual themes (`classic`, `neon-night`, `synthwave`, `candy`, `ocean`, `galaxy`, `sunset`, `forest`, `lava`, `ice`, `gold`, `pastel`, `monochrome`, `cyberpunk`, `aurora-ice`, `volcanic`, `emerald-matrix`, `vapor-sunset`), 33+ shapes + custom polygons, and 20 sound materials.
+- Pair 2 has 18 visual themes (`classic`, `neon-night`, `synthwave`, `candy`, `ocean`, `galaxy`, `sunset`, `forest`, `lava`, `ice`, `gold`, `pastel`, `monochrome`, `cyberpunk`, `aurora-ice`, `volcanic`, `emerald-matrix`, `vapor-sunset`), 33+ shapes + custom polygons, and 30 sound materials (including 10 deep jelly & tactile ASMR materials: `jelly`, `mochi`, `slime`, `handpan`, `bongo`, `tongue-drum`, `velvet`, `raindrop`, `bamboo`, `sub-marimba`, plus `rubber`, `bubble`, `thock`, `drum`, `boing`, `felt`, `marimba`, `wood`, `water`, `kalimba`, `piano`).
 - NON-NEGOTIABLE UNIQUENESS RULE: A theme MUST NOT repeat within 10 videos and a shape MUST NOT repeat within 15 videos (ZERO on-screen text ever).
 - NEVER write restrictive directives like "use ONLY neon-night or galaxy themes" or "use ONLY circle or star shapes" — that violates the uniqueness firewall!
-- Instead, extract TRANSFERABLE winning traits (e.g., high-contrast dark luminous palettes, crisp harmonic marimba/crystal/bell/kalimba acoustics, optimal duration bracket, dynamic bounce/cloth pacing, prime IST windows) and direct Brain to apply those traits across FRESH, UNUSED themes and non-repeating shapes/custom polygons."""
+- Instead, extract TRANSFERABLE winning traits (e.g., high-contrast dark luminous palettes, lush deep/warm non-sharp ASMR acoustics obeying active `self_rules`, optimal duration bracket, dynamic bounce/cloth pacing, prime IST windows) and direct Brain to apply those traits across FRESH, UNUSED themes and non-repeating shapes/custom polygons."""
     )
 
     prompt = f"""
@@ -1323,6 +1335,7 @@ PLATFORM HEALTH DIAGNOSTICS:
 {json.dumps(deterministic_matrices["platform_health"], ensure_ascii=False)}
 
 {pair_rules}
+{rules_block}
 
 STRICT TRUTHFULNESS & ANTI-HALLUCINATION RULES:
 1. Every single number you cite MUST come verbatim from `computed_summary`, `ist_posting_time_performance`, `duration_performance`, `bouncy_feature_performance`, `channel`/`account`, or `all_videos`/`all_media` above. NEVER invent, estimate, or round up numbers.
@@ -1469,12 +1482,20 @@ def main():
                 any_platform_ok = True
 
             enrich_with_pravaah_metadata(state, pair, yt_data, ig_data)
+            strat_all = state.get("strategy") or state.get("strategy_state") or {}
+            pair_strat = strat_all.get(pair) if isinstance(strat_all, dict) else {}
+            brain_ctx = {
+                "self_rules": state.get("self_rules") or [],
+                "kill_list": (pair_strat.get("kill_list") if isinstance(pair_strat, dict) else []) or [],
+                "last_directive": (pair_strat.get("last_directive") if isinstance(pair_strat, dict) else "") or "",
+            }
             strategic_analysis = derive_strategic_observations(
                 engine=engine,
                 channel_pair=pair,
                 yt_data=yt_data,
                 ig_data=ig_data,
                 note=args.note,
+                brain_context=brain_ctx,
             )
 
             pairs_report[pair] = {

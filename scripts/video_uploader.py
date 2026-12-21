@@ -220,8 +220,9 @@ def _scrub_generic_spam(text):
 def _extract_and_strip_inline_hashtags(text):
     """Extracts any inline #hashtags from caption prose and returns (clean_body, extracted_tags)."""
     s = str(text or "")
-    found = re.findall(r"#[A-Za-z0-9_]+", s)
-    clean = re.sub(r"#[A-Za-z0-9_]+", "", s)
+    tag_re = r"#[A-Za-z0-9_]*[A-Za-z][A-Za-z0-9_]*"
+    found = re.findall(tag_re, s)
+    clean = re.sub(tag_re, "", s)
     clean = re.sub(r"[ \t]{2,}", " ", clean)
     clean = re.sub(r"\n{3,}", "\n\n", clean).strip(" .|-")
     return clean, found
@@ -352,16 +353,26 @@ def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_
         merged_ig_tags = [t for t in normalize_hashtags(ig_ai_tags, prompt_tags=ig_tags) if t.lower() not in ("#shorts", "#short")][:12]
         ig_caption = (f"{ig_body}\n\n.\n.\n{' '.join(merged_ig_tags)}" if merged_ig_tags else ig_body).strip()[:2150]
     else:
-        ig_clean_title = re.sub(r"#shorts?\b", "", clean_title, flags=re.IGNORECASE).strip(" ✨.|-")
+        ig_clean_title = re.sub(r"#shorts?\b", "", clean_title, flags=re.IGNORECASE)
+        ig_clean_title = re.sub(r"\s*\|\s*(?:asmr|satisfying|loop)[^|\n]*$", "", ig_clean_title, flags=re.IGNORECASE).strip(" ✨.|-")
         ig_clean_body = re.sub(r"#shorts?\b", "", base_caption, flags=re.IGNORECASE).strip()
-        # Avoid repeating the title twice if body already starts with it
-        if ig_clean_body.lower().startswith(ig_clean_title.lower()[:30]):
+        body_has_hook = bool(
+            ig_clean_body
+            and (
+                "?" in ig_clean_body
+                or re.search(r"\b(pick|picked|bet|guess|vote|team|comment|tell us|let me know|be honest|did you|which|second|0:\d\d|rate)\b", ig_clean_body, flags=re.IGNORECASE)
+            )
+        )
+        # Hook-first above Instagram's 70-char mobile fold (mirrors Pair 2's 9.4x IG packaging lift)
+        if body_has_hook:
+            ig_parts = [ig_clean_body]
+        elif ig_clean_body and ig_clean_body.lower().startswith(ig_clean_title.lower()[:30]):
             ig_parts = [ig_clean_body]
         else:
-            ig_parts = [ig_clean_title]
+            ig_parts = [ig_clean_title] if ig_clean_title else []
             if ig_clean_body and ig_clean_body.lower() != ig_clean_title.lower():
                 ig_parts.append(ig_clean_body)
-            else:
+            elif "?" not in ig_clean_title:
                 ig_parts.append("Did you catch the exact climax second? Drop your timestamp below!")
         if ig_tags:
             ig_parts.append(".\n.\n" + " ".join(ig_tags))
