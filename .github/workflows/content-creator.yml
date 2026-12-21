@@ -109,3 +109,38 @@ jobs:
             /tmp/gen_scene_*.py
           retention-days: 7
           if-no-files-found: ignore
+
+      - name: Failsafe unlock callback on timeout or cancellation
+        if: failure() || cancelled()
+        env:
+          PRAVAAH_WORKER_URL: ${{ secrets.PRAVAAH_WORKER_URL }}
+          PRAVAAH_CALLBACK_SECRET: ${{ secrets.PRAVAAH_CALLBACK_SECRET }}
+          INPUT_CHANNEL_PAIR: ${{ inputs.channel_pair || 'pair1' }}
+          INPUT_PROMPT_ID: ${{ inputs.prompt_id || '' }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 - <<'EOF'
+          import os, json, urllib.request
+          url = (os.getenv("PRAVAAH_WORKER_URL") or "").strip().rstrip("/")
+          sec = (os.getenv("PRAVAAH_CALLBACK_SECRET") or "").strip()
+          if not url:
+              raise SystemExit(0)
+          payload = json.dumps({
+              "hand": "content_creator_failed",
+              "channel_pair": os.getenv("INPUT_CHANNEL_PAIR") or "pair1",
+              "data": {
+                  "prompt_id": os.getenv("INPUT_PROMPT_ID") or "",
+                  "error": f"Workflow run {os.getenv('RUN_ID')} failed or was cancelled before completing render/upload."
+              }
+          }).encode("utf-8")
+          headers = {"Content-Type": "application/json"}
+          if sec:
+              headers["X-Pravaah-Secret"] = sec
+              headers["Authorization"] = f"Bearer {sec}"
+          req = urllib.request.Request(f"{url}/callback", data=payload, headers=headers, method="POST")
+          try:
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  print(f"[Failsafe Callback] HTTP {resp.status}")
+          except Exception as e:
+              print(f"[Failsafe Callback] non-fatal error: {e}")
+          EOF

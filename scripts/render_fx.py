@@ -748,22 +748,89 @@ class StudioFrame:
             fill_w = max(4.0, bar_w * (max(0.0, float(val)) / max_val))
             self.draw_rect(bx0, by, bx0 + fill_w, by + 4, c_rgb, filled=True, glow_boost=0.75)
 
-    def draw_winner_banner(self, text: str, color_rgb, y: int | None = None, progress: float = 1.0) -> None:
-        """Draws a dramatic glowing finale banner (e.g., 'PINK WINS!') with smooth pop-in."""
+    def draw_winner_banner(
+        self,
+        text: str,
+        color_rgb,
+        y: int | None = None,
+        progress: float = 1.0,
+        subtitle: str = "",
+    ) -> None:
+        """Draws a dramatic glowing finale banner (e.g., 'CYAN WINS!') + optional debate subtitle for YT Shorts comments."""
         p = max(0.0, min(1.0, float(progress)))
         if p <= 0.01 or not text:
             return
         cy = int(self.h * 0.48) if y is None else int(y)
         c_rgb = hex_to_rgb(color_rgb)
-        # Subtle dark cinema band behind winner text so it pops dramatically over balls
-        half_h = int(66 * min(1.0, p * 1.4))
+        sub_s = str(subtitle or "").strip()
+        half_h = int((86 if sub_s else 66) * min(1.0, p * 1.4))
         y0, y1 = max(0, cy - half_h), min(self.h, cy + half_h)
         if y1 > y0:
-            self.base[y0:y1] = self.base[y0:y1] * (1.0 - 0.72 * p)
-            self.glow[y0:y1] = self.glow[y0:y1] * (1.0 - 0.85 * p)
-            self.draw_line((48, y0), (self.w - 48, y0), c_rgb, thickness=2, glow_boost=0.9 * p)
-            self.draw_line((48, y1 - 1), (self.w - 48, y1 - 1), c_rgb, thickness=2, glow_boost=0.9 * p)
-        self.draw_heading(str(text), subtitle="", y=cy - 34, style="neon", accent_rgb=c_rgb, size=int(58 * (0.85 + 0.15 * p)))
+            self.base[y0:y1] = self.base[y0:y1] * (1.0 - 0.78 * p)
+            self.glow[y0:y1] = self.glow[y0:y1] * (1.0 - 0.88 * p)
+            self.draw_line((40, y0), (self.w - 40, y0), c_rgb, thickness=3, glow_boost=1.05 * p)
+            self.draw_line((40, y1 - 1), (self.w - 40, y1 - 1), c_rgb, thickness=3, glow_boost=1.05 * p)
+        head_y = cy - (56 if sub_s else 34)
+        self.draw_heading(str(text), subtitle=sub_s, y=head_y, style="neon", accent_rgb=c_rgb, size=int(56 * (0.85 + 0.15 * p)))
+
+    def draw_callout(
+        self,
+        x: float,
+        y: float,
+        text: str,
+        color_rgb=(255, 255, 255),
+        progress: float = 0.0,
+        size: int = 24,
+    ) -> None:
+        """Draws a crisp floating impact micro-callout (e.g., '+1', '2x!', 'RING 9!') rising & fading smoothly."""
+        p = max(0.0, min(1.0, float(progress)))
+        s = str(text or "").strip()
+        if not s or p >= 0.99:
+            return
+        alpha = min(1.0, p * 5.0) * ((1.0 - p) ** 1.35)
+        if alpha <= 0.04:
+            return
+        c_rgb = hex_to_rgb(color_rgb)
+        font = _load_bold_font(max(14, min(42, int(size))))
+        probe = ImageDraw.Draw(Image.new("L", (16, 16), 0))
+        bb = probe.textbbox((0, 0), s, font=font)
+        tw = max(1, bb[2] - bb[0])
+        th = max(1, bb[3] - bb[1])
+        pad = 6
+        img_t = Image.new("L", (tw + pad * 2, th + pad * 2), 0)
+        ImageDraw.Draw(img_t).text((pad - bb[0], pad - bb[1]), s, font=font, fill=255)
+        mask = np.asarray(img_t, dtype=np.float32) / 255.0
+        stroke = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+        cx = int(round(float(x)))
+        cy = int(round(float(y) - p * 46.0))
+        x0 = cx - mask.shape[1] // 2
+        y0 = cy - mask.shape[0] // 2
+        x1 = x0 + mask.shape[1]
+        y1 = y0 + mask.shape[0]
+        sx0, sy0 = max(0, x0), max(0, y0)
+        sx1, sy1 = min(self.w, x1), min(self.h, y1)
+        if sx1 <= sx0 or sy1 <= sy0:
+            return
+        mm = mask[sy0 - y0 : sy1 - y0, sx0 - x0 : sx1 - x0, None] * alpha
+        sm = stroke[sy0 - y0 : sy1 - y0, sx0 - x0 : sx1 - x0, None] * (alpha * 0.85)
+        col_bgr = np.array([float(c_rgb[2]), float(c_rgb[1]), float(c_rgb[0])], dtype=np.float32)[None, None, :]
+        roi = self.base[sy0:sy1, sx0:sx1]
+        roi = roi * (1.0 - sm) + np.array([6.0, 8.0, 14.0], dtype=np.float32) * sm
+        roi = roi * (1.0 - mm) + col_bgr * mm
+        self.base[sy0:sy1, sx0:sx1] = roi
+        self.glow[sy0:sy1, sx0:sx1] += col_bgr * mm * 0.55
+
+    def draw_vignette_pulse(self, color_rgb, intensity: float = 0.35) -> None:
+        """Adds a sleek radial neon border pulse on breakthroughs, ring shatters & finale climaxes (<1ms)."""
+        inten = max(0.0, min(0.85, float(intensity)))
+        if inten <= 0.01:
+            return
+        c_rgb = hex_to_rgb(color_rgb)
+        col_bgr = np.array([float(c_rgb[2]), float(c_rgb[1]), float(c_rgb[0])], dtype=np.float32)[None, None, :]
+        ring_mask = _get_edge_pulse_mask(self.w, self.h)
+        add = col_bgr * (ring_mask[:, :, None] * (inten * 0.55))
+        self.base = np.clip(self.base + add * 0.55, 0.0, 255.0)
+        self.glow += add * 0.90
 
     def apply_camera_shake(self, dx: float = 0.0, dy: float = 0.0, zoom: float = 1.0) -> None:
         """Applies fast climax micro-shake and subtle impact zoom pulse without black border artifacts."""
@@ -800,20 +867,33 @@ class StudioFrame:
 
 _FONT_CACHE: dict[int, ImageFont.FreeTypeFont] = {}
 _HEADING_CACHE: dict[tuple, tuple] = {}
+_EDGE_PULSE_CACHE: dict[tuple[int, int], np.ndarray] = {}
+
+
+def _get_edge_pulse_mask(w: int, h: int) -> np.ndarray:
+    key = (int(w), int(h))
+    cached = _EDGE_PULSE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    ys = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+    xs = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+    edge = np.maximum(np.abs(xs), np.abs(ys))
+    mask = np.clip((edge - 0.72) / 0.28, 0.0, 1.0) ** 2.1
+    _EDGE_PULSE_CACHE[key] = mask
+    return mask
 
 
 # ==============================================================================
 # ZERO-OVERLAP 2D RIGID-BODY PHYSICS ENGINE (`PhysicsWorld2D`)
 # General-purpose flat 2D physics for races, mazes, plinko, escape rings, funnels,
-# multiplying balls, pinball arenas, and column stacking — ZERO hardcoded games!
+# multiplying balls, breakable HP blocks, portals, pinball arenas & column stacking!
 # ==============================================================================
 
 class PhysicsWorld2D:
     """
-    Rock-solid sub-stepped 2D physics engine with exact non-overlapping ball-ball collisions,
-    ball-peg impacts, ball-segment walls/mazes/funnels/dividers, rotating paddles/spinners,
-    and rotating slotted rings. Pre-simulate all frames in `init_state(...)`, capture
-    lightweight `world.snapshot()`, and render each frame cleanly via `world.draw_snapshot(frame, snap)`!
+    Rock-solid sub-stepped 2D physics engine with spatial-hash O(N) non-overlapping ball-ball
+    collisions (supports 250+ balls smoothly), ball-peg impacts, ball-segment walls, breakable
+    HP neon blocks, teleport portals, rotating spinners, and rotating slotted rings.
     """
 
     def __init__(
@@ -838,7 +918,11 @@ class PhysicsWorld2D:
         self.segments: list[dict] = []
         self.rings: list[dict] = []
         self.spinners: list[dict] = []
+        self.blocks: list[dict] = []
+        self.portals: list[dict] = []
         self.shockwaves: list[list] = []  # [x, y, max_r, color_rgb, age, life]
+        self.callouts: list[list] = []    # [x, y, text, color_rgb, age, life]
+        self._sim_time: float = 0.0
 
     def spawn_shockwave(
         self,
@@ -852,6 +936,77 @@ class PhysicsWorld2D:
         self.shockwaves.append([float(x), float(y), max(12.0, float(max_radius)), hex_to_rgb(color), 0.0, max(0.08, float(life_sec))])
         if len(self.shockwaves) > 28:
             self.shockwaves = self.shockwaves[-28:]
+
+    def spawn_callout(
+        self,
+        x: float,
+        y: float,
+        text: str,
+        color=(255, 255, 255),
+        life_sec: float = 0.65,
+    ) -> None:
+        """Queues a floating impact micro-callout (e.g., '+1', 'BREAK!', '2x!') drawn by draw_snapshot()."""
+        s = str(text or "").strip()[:16]
+        if not s:
+            return
+        self.callouts.append([float(x), float(y), s, hex_to_rgb(color), 0.0, max(0.18, float(life_sec))])
+        if len(self.callouts) > 18:
+            self.callouts = self.callouts[-18:]
+
+    def add_block(
+        self,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        hp: int = 3,
+        color=(56, 189, 248),
+        restitution: float | None = None,
+        label: str = "",
+    ) -> dict:
+        """Adds a glowing breakable neon HP block (x, y = top-left). Shatters with shockwave when hp hits 0."""
+        blk = {
+            "x": float(x),
+            "y": float(y),
+            "w": max(10.0, float(w)),
+            "h": max(10.0, float(h)),
+            "hp": max(1, int(hp)),
+            "max_hp": max(1, int(hp)),
+            "color": hex_to_rgb(color),
+            "restitution": self.restitution if restitution is None else float(restitution),
+            "label": str(label or ""),
+            "flash": 0.0,
+            "alive": True,
+        }
+        self.blocks.append(blk)
+        return blk
+
+    def add_portal(
+        self,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        radius: float = 28.0,
+        color1=(34, 211, 238),
+        color2=(249, 115, 22),
+        cooldown_sec: float = 0.35,
+    ) -> dict:
+        """Adds a paired glowing teleport portal (entering A warps out B and vice versa, preserving velocity)."""
+        pt = {
+            "x1": float(x1),
+            "y1": float(y1),
+            "x2": float(x2),
+            "y2": float(y2),
+            "r": max(12.0, float(radius)),
+            "color1": hex_to_rgb(color1),
+            "color2": hex_to_rgb(color2),
+            "cooldown": max(0.1, float(cooldown_sec)),
+            "flash": 0.0,
+            "alive": True,
+        }
+        self.portals.append(pt)
+        return pt
 
     def add_ball(
         self,
@@ -883,6 +1038,7 @@ class PhysicsWorld2D:
             "speed_boost_on_bounce": max(0.85, min(1.18, float(speed_boost_on_bounce))),
             "max_radius": max(float(radius), min(160.0, float(max_radius))),
             "escaped_rings": set(),
+            "portal_cd_until": 0.0,
             "active": True,
         }
         self.balls.append(b)
@@ -1192,48 +1348,215 @@ class PhysicsWorld2D:
                                 if vn > 30.0:
                                     events.append({"kind": "ring", "x": b["x"], "y": b["y"], "speed": vn, "ball_idx": bi, "other_idx": ri, "color": rg["color"]})
 
-            # Ball vs Ball non-overlapping elastic collisions (2 separation passes -> ZERO overlap!)
+            # Ball vs Breakable HP Neon Blocks (AABB exact bounce + shatter at hp=0)
+            if self.blocks:
+                for blk in self.blocks:
+                    if not blk["alive"]:
+                        continue
+                    bx_l, by_t = blk["x"], blk["y"]
+                    bx_r, by_b = bx_l + blk["w"], by_t + blk["h"]
+                    for bi, b in enumerate(self.balls):
+                        if not b["active"] or not blk["alive"]:
+                            continue
+                        cx_cl = max(bx_l, min(b["x"], bx_r))
+                        cy_cl = max(by_t, min(b["y"], by_b))
+                        dx = b["x"] - cx_cl
+                        dy = b["y"] - cy_cl
+                        d2 = dx * dx + dy * dy
+                        r = b["r"]
+                        if d2 < r * r:
+                            if d2 < 1e-6:
+                                # Ball center inside box: push out along nearest edge
+                                dl, dr = b["x"] - bx_l, bx_r - b["x"]
+                                dt_e, db_e = b["y"] - by_t, by_b - b["y"]
+                                m_e = min(dl, dr, dt_e, db_e)
+                                if m_e == dl:
+                                    nx, ny, pen = -1.0, 0.0, dl + r
+                                elif m_e == dr:
+                                    nx, ny, pen = 1.0, 0.0, dr + r
+                                elif m_e == dt_e:
+                                    nx, ny, pen = 0.0, -1.0, dt_e + r
+                                else:
+                                    nx, ny, pen = 0.0, 1.0, db_e + r
+                            else:
+                                d = math.sqrt(d2)
+                                nx, ny, pen = dx / d, dy / d, r - d
+                            b["x"] += nx * (pen + 0.25)
+                            b["y"] += ny * (pen + 0.25)
+                            vn = b["vx"] * nx + b["vy"] * ny
+                            if vn < 0.0:
+                                e = min(b["restitution"], blk["restitution"])
+                                b["vx"] -= (1.0 + e) * vn * nx
+                                b["vy"] -= (1.0 + e) * vn * ny
+                                blk["flash"] = 1.0
+                                blk["hp"] -= 1
+                                b_cx = bx_l + blk["w"] * 0.5
+                                b_cy = by_t + blk["h"] * 0.5
+                                if blk["hp"] <= 0:
+                                    blk["alive"] = False
+                                    events.append({"kind": "block_break", "x": b_cx, "y": b_cy, "speed": -vn, "ball_idx": bi, "other_idx": 0, "color": blk["color"]})
+                                else:
+                                    events.append({"kind": "block_hit", "x": cx_cl, "y": cy_cl, "speed": -vn, "ball_idx": bi, "other_idx": blk["hp"], "color": blk["color"]})
+
+            # Ball vs Paired Teleport Portals
+            if self.portals:
+                cur_t = self._sim_time
+                for pi, pt in enumerate(self.portals):
+                    if not pt["alive"]:
+                        continue
+                    pr2 = (pt["r"] * 0.92) ** 2
+                    for bi, b in enumerate(self.balls):
+                        if not b["active"] or cur_t < b.get("portal_cd_until", 0.0):
+                            continue
+                        d1 = (b["x"] - pt["x1"]) ** 2 + (b["y"] - pt["y1"]) ** 2
+                        d2 = (b["x"] - pt["x2"]) ** 2 + (b["y"] - pt["y2"]) ** 2
+                        if d1 <= pr2:
+                            b["x"], b["y"] = pt["x2"], pt["y2"]
+                            b["trail"] = [(pt["x2"], pt["y2"])]
+                            b["portal_cd_until"] = cur_t + pt["cooldown"]
+                            pt["flash"] = 1.0
+                            events.append({"kind": "portal", "x": pt["x2"], "y": pt["y2"], "speed": math.hypot(b["vx"], b["vy"]), "ball_idx": bi, "other_idx": pi, "color": pt["color2"], "from_xy": (pt["x1"], pt["y1"]), "from_color": pt["color1"]})
+                        elif d2 <= pr2:
+                            b["x"], b["y"] = pt["x1"], pt["y1"]
+                            b["trail"] = [(pt["x1"], pt["y1"])]
+                            b["portal_cd_until"] = cur_t + pt["cooldown"]
+                            pt["flash"] = 1.0
+                            events.append({"kind": "portal", "x": pt["x1"], "y": pt["y1"], "speed": math.hypot(b["vx"], b["vy"]), "ball_idx": bi, "other_idx": pi, "color": pt["color1"], "from_xy": (pt["x2"], pt["y2"]), "from_color": pt["color2"]})
+
+            # Ball vs Ball non-overlapping elastic collisions (Spatial-Hash O(N) for 24+ balls, 2 separation passes -> ZERO overlap!)
             if ball_collisions and len(self.balls) > 1:
                 n_b = len(self.balls)
-                for p_iter in range(2):
-                    for i in range(n_b):
-                        bi = self.balls[i]
-                        if not bi["active"]:
-                            continue
-                        xi, yi, ri = bi["x"], bi["y"], bi["r"]
-                        for j in range(i + 1, n_b):
-                            bj = self.balls[j]
-                            if not bj["active"]:
+                if n_b < 24:
+                    for p_iter in range(2):
+                        for i in range(n_b):
+                            bi = self.balls[i]
+                            if not bi["active"]:
                                 continue
-                            dx = bj["x"] - xi
-                            dy = bj["y"] - yi
-                            min_d = ri + bj["r"]
-                            d2 = dx * dx + dy * dy
-                            if d2 < min_d * min_d:
-                                if d2 < 1e-6:
-                                    nx, ny, d = 1.0, 0.0, 0.01
-                                else:
-                                    d = math.sqrt(d2)
-                                    nx, ny = dx / d, dy / d
-                                overlap = (min_d - d) * 0.505
-                                xi -= nx * overlap
-                                yi -= ny * overlap
-                                bj["x"] += nx * overlap
-                                bj["y"] += ny * overlap
-                                if p_iter == 0:
-                                    rvx = bj["vx"] - bi["vx"]
-                                    rvy = bj["vy"] - bi["vy"]
-                                    vn = rvx * nx + rvy * ny
-                                    if vn < 0.0:
-                                        e = min(bi["restitution"], bj["restitution"]) * 0.85
-                                        imp = -(1.0 + e) * vn * 0.5
-                                        bi["vx"] -= imp * nx
-                                        bi["vy"] -= imp * ny
-                                        bj["vx"] += imp * nx
-                                        bj["vy"] += imp * ny
-                                        if -vn > 80.0:
-                                            events.append({"kind": "ball", "x": (xi + bj["x"]) * 0.5, "y": (yi + bj["y"]) * 0.5, "speed": -vn, "ball_idx": i, "other_idx": j, "color": bi["color"]})
-                        bi["x"], bi["y"] = xi, yi
+                            xi, yi, ri = bi["x"], bi["y"], bi["r"]
+                            for j in range(i + 1, n_b):
+                                bj = self.balls[j]
+                                if not bj["active"]:
+                                    continue
+                                dx = bj["x"] - xi
+                                dy = bj["y"] - yi
+                                min_d = ri + bj["r"]
+                                d2 = dx * dx + dy * dy
+                                if d2 < min_d * min_d:
+                                    if d2 < 1e-6:
+                                        nx, ny, d = 1.0, 0.0, 0.01
+                                    else:
+                                        d = math.sqrt(d2)
+                                        nx, ny = dx / d, dy / d
+                                    overlap = (min_d - d) * 0.505
+                                    xi -= nx * overlap
+                                    yi -= ny * overlap
+                                    bj["x"] += nx * overlap
+                                    bj["y"] += ny * overlap
+                                    if p_iter == 0:
+                                        rvx = bj["vx"] - bi["vx"]
+                                        rvy = bj["vy"] - bi["vy"]
+                                        vn = rvx * nx + rvy * ny
+                                        if vn < 0.0:
+                                            e = min(bi["restitution"], bj["restitution"]) * 0.85
+                                            imp = -(1.0 + e) * vn * 0.5
+                                            bi["vx"] -= imp * nx
+                                            bi["vy"] -= imp * ny
+                                            bj["vx"] += imp * nx
+                                            bj["vy"] += imp * ny
+                                            if -vn > 80.0:
+                                                events.append({"kind": "ball", "x": (xi + bj["x"]) * 0.5, "y": (yi + bj["y"]) * 0.5, "speed": -vn, "ball_idx": i, "other_idx": j, "color": bi["color"]})
+                            bi["x"], bi["y"] = xi, yi
+                else:
+                    max_r = max((b["r"] for b in self.balls if b["active"]), default=14.0)
+                    inv_cell = 1.0 / max(18.0, 2.08 * max_r)
+                    for p_iter in range(2):
+                        grid: dict[tuple[int, int], list[int]] = {}
+                        for idx, b in enumerate(self.balls):
+                            if not b["active"]:
+                                continue
+                            ck = (int(b["x"] * inv_cell), int(b["y"] * inv_cell))
+                            bucket = grid.get(ck)
+                            if bucket is None:
+                                grid[ck] = [idx]
+                            else:
+                                bucket.append(idx)
+                        for (gx, gy), cell_ids in grid.items():
+                            # Pairwise inside same cell + 4 forward neighbor cells -> checks every pair exactly once!
+                            nc_len = len(cell_ids)
+                            for a_i in range(nc_len):
+                                i = cell_ids[a_i]
+                                bi = self.balls[i]
+                                xi, yi, ri = bi["x"], bi["y"], bi["r"]
+                                for a_j in range(a_i + 1, nc_len):
+                                    j = cell_ids[a_j]
+                                    bj = self.balls[j]
+                                    dx = bj["x"] - xi
+                                    dy = bj["y"] - yi
+                                    min_d = ri + bj["r"]
+                                    d2 = dx * dx + dy * dy
+                                    if d2 < min_d * min_d:
+                                        if d2 < 1e-6:
+                                            nx, ny, d = 1.0, 0.0, 0.01
+                                        else:
+                                            d = math.sqrt(d2)
+                                            nx, ny = dx / d, dy / d
+                                        overlap = (min_d - d) * 0.505
+                                        xi -= nx * overlap
+                                        yi -= ny * overlap
+                                        bj["x"] += nx * overlap
+                                        bj["y"] += ny * overlap
+                                        if p_iter == 0:
+                                            rvx = bj["vx"] - bi["vx"]
+                                            rvy = bj["vy"] - bi["vy"]
+                                            vn = rvx * nx + rvy * ny
+                                            if vn < 0.0:
+                                                e = min(bi["restitution"], bj["restitution"]) * 0.85
+                                                imp = -(1.0 + e) * vn * 0.5
+                                                bi["vx"] -= imp * nx
+                                                bi["vy"] -= imp * ny
+                                                bj["vx"] += imp * nx
+                                                bj["vy"] += imp * ny
+                                                if -vn > 80.0 and len(events) < 40:
+                                                    events.append({"kind": "ball", "x": (xi + bj["x"]) * 0.5, "y": (yi + bj["y"]) * 0.5, "speed": -vn, "ball_idx": i, "other_idx": j, "color": bi["color"]})
+                                bi["x"], bi["y"] = xi, yi
+                            for ox, oy in ((1, 0), (-1, 1), (0, 1), (1, 1)):
+                                nb_ids = grid.get((gx + ox, gy + oy))
+                                if not nb_ids:
+                                    continue
+                                for i in cell_ids:
+                                    bi = self.balls[i]
+                                    xi, yi, ri = bi["x"], bi["y"], bi["r"]
+                                    for j in nb_ids:
+                                        bj = self.balls[j]
+                                        dx = bj["x"] - xi
+                                        dy = bj["y"] - yi
+                                        min_d = ri + bj["r"]
+                                        d2 = dx * dx + dy * dy
+                                        if d2 < min_d * min_d:
+                                            if d2 < 1e-6:
+                                                nx, ny, d = 1.0, 0.0, 0.01
+                                            else:
+                                                d = math.sqrt(d2)
+                                                nx, ny = dx / d, dy / d
+                                            overlap = (min_d - d) * 0.505
+                                            xi -= nx * overlap
+                                            yi -= ny * overlap
+                                            bj["x"] += nx * overlap
+                                            bj["y"] += ny * overlap
+                                            if p_iter == 0:
+                                                rvx = bj["vx"] - bi["vx"]
+                                                rvy = bj["vy"] - bi["vy"]
+                                                vn = rvx * nx + rvy * ny
+                                                if vn < 0.0:
+                                                    e = min(bi["restitution"], bj["restitution"]) * 0.85
+                                                    imp = -(1.0 + e) * vn * 0.5
+                                                    bi["vx"] -= imp * nx
+                                                    bi["vy"] -= imp * ny
+                                                    bj["vx"] += imp * nx
+                                                    bj["vy"] += imp * ny
+                                                    if -vn > 80.0 and len(events) < 40:
+                                                        events.append({"kind": "ball", "x": (xi + bj["x"]) * 0.5, "y": (yi + bj["y"]) * 0.5, "speed": -vn, "ball_idx": i, "other_idx": j, "color": bi["color"]})
+                                    bi["x"], bi["y"] = xi, yi
 
             # Stage bounds
             for bi, b in enumerate(self.balls):
@@ -1261,6 +1584,16 @@ class PhysicsWorld2D:
                         if spd > 70.0:
                             events.append({"kind": "wall", "x": b["x"], "y": by1, "speed": spd, "ball_idx": bi, "other_idx": -1, "color": b["color"]})
 
+            self._sim_time += sub_dt
+
+        # Decay block & portal flash
+        for blk in self.blocks:
+            if blk["flash"] > 0.0:
+                blk["flash"] = max(0.0, blk["flash"] - dt * 5.0)
+        for pt in self.portals:
+            if pt["flash"] > 0.0:
+                pt["flash"] = max(0.0, pt["flash"] - dt * 4.2)
+
         # Apply per-frame opt-in viral escalation rules (grow_on_bounce / speed_boost_on_bounce) & impact shockwaves
         boosted_balls: set[int] = set()
         for ev in events:
@@ -1269,9 +1602,17 @@ class PhysicsWorld2D:
             spd = float(ev.get("speed", 0.0))
             if kind == "ring_escape":
                 self.spawn_shockwave(ev["x"], ev["y"], ev.get("color", (56, 189, 248)), max_radius=135.0, life_sec=0.42)
-            elif kind in ("ring", "spinner", "peg", "segment") and spd > 380.0 and len(self.shockwaves) < 18:
+            elif kind == "block_break":
+                self.spawn_shockwave(ev["x"], ev["y"], ev.get("color", (56, 189, 248)), max_radius=120.0, life_sec=0.38)
+                self.spawn_callout(ev["x"], ev["y"], "BREAK!", ev.get("color", (255, 255, 255)), life_sec=0.58)
+            elif kind == "portal":
+                self.spawn_shockwave(ev["x"], ev["y"], ev.get("color", (56, 189, 248)), max_radius=92.0, life_sec=0.32)
+                if "from_xy" in ev:
+                    fx_p, fy_p = ev["from_xy"]
+                    self.spawn_shockwave(fx_p, fy_p, ev.get("from_color", (34, 211, 238)), max_radius=82.0, life_sec=0.28)
+            elif kind in ("ring", "spinner", "peg", "segment", "block_hit") and spd > 380.0 and len(self.shockwaves) < 18:
                 self.spawn_shockwave(ev["x"], ev["y"], ev.get("color", (56, 189, 248)), max_radius=min(90.0, 32.0 + spd * 0.06), life_sec=0.28)
-            if 0 <= bi < len(self.balls) and bi not in boosted_balls and kind in ("ring", "peg", "segment", "spinner", "wall"):
+            if 0 <= bi < len(self.balls) and bi not in boosted_balls and kind in ("ring", "peg", "segment", "spinner", "block_hit", "block_break", "wall"):
                 b = self.balls[bi]
                 if b["active"]:
                     boosted_balls.add(bi)
@@ -1286,7 +1627,7 @@ class PhysicsWorld2D:
                             b["vx"] *= sc
                             b["vy"] *= sc
 
-        # Advance active shockwaves
+        # Advance active shockwaves & floating callouts
         if self.shockwaves:
             alive_sw = []
             for sw in self.shockwaves:
@@ -1294,6 +1635,13 @@ class PhysicsWorld2D:
                 if sw[4] < sw[5]:
                     alive_sw.append(sw)
             self.shockwaves = alive_sw
+        if self.callouts:
+            alive_co = []
+            for co in self.callouts:
+                co[4] += dt
+                if co[4] < co[5]:
+                    alive_co.append(co)
+            self.callouts = alive_co
 
         # Append trail positions once per frame
         for b in self.balls:
@@ -1305,22 +1653,40 @@ class PhysicsWorld2D:
         return events
 
     def snapshot(self) -> dict:
-        """Captures a lightweight render snapshot of all balls, flashing pegs, segments, spinners, rings & shockwaves."""
+        """Captures a lightweight render snapshot of all balls, blocks, portals, pegs, segments, spinners, rings, shockwaves & callouts."""
         return {
             "balls": [(b["x"], b["y"], b["r"], b["color"], list(b["trail"])) for b in self.balls if b["active"]],
             "pegs": [(p["x"], p["y"], p["r"], p["color"], p["flash"], p["flash_color"]) for p in self.pegs],
             "segments": [(s["x1"], s["y1"], s["x2"], s["y2"], s["thickness"], s["color"], s["flash"], s["flash_color"]) for s in self.segments],
+            "blocks": [(blk["x"], blk["y"], blk["w"], blk["h"], blk["hp"], blk["max_hp"], blk["color"], blk["flash"], blk["label"]) for blk in self.blocks if blk["alive"]],
+            "portals": [(pt["x1"], pt["y1"], pt["x2"], pt["y2"], pt["r"], pt["color1"], pt["color2"], pt["flash"], self._sim_time) for pt in self.portals if pt["alive"]],
             "rings": [(rg["cx"], rg["cy"], rg["r"], rg["gap_angle"], rg["gap_size"], rg["color"], rg["thickness"], rg["flash"]) for rg in self.rings if rg["alive"]],
             "spinners": [(sp["cx"], sp["cy"], sp["half_len"], sp["angle"], sp["thickness"], sp["color"], sp["flash"], sp["flash_color"], sp["blades"]) for sp in self.spinners if sp["alive"]],
             "shockwaves": [(sw[0], sw[1], sw[2], sw[3], sw[4] / max(1e-4, sw[5])) for sw in self.shockwaves],
+            "callouts": [(co[0], co[1], co[2], co[3], co[4] / max(1e-4, co[5])) for co in self.callouts],
         }
 
     @staticmethod
     def draw_snapshot(frame: StudioFrame, snap: dict, orb_glow: float = 0.95, trail_alpha: float = 0.62) -> None:
-        """Renders a snapshot onto a StudioFrame with glowing walls, spinners, shockwaves, velocity ribbons & orbs."""
+        """Renders a snapshot onto a StudioFrame with glowing walls, HP blocks, portals, spinners, shockwaves, velocity ribbons, orbs & callouts."""
         for x1, y1, x2, y2, th, col, fl, fcol in snap.get("segments", ()):
             c = lerp_color(col, fcol, fl * 0.85) if fl > 0.02 else col
             frame.draw_line((x1, y1), (x2, y2), c, thickness=max(2, int(round(th))), glow_boost=0.45 + fl * 0.8)
+        for bx, by, bw, bh, hp, max_hp, col, fl, lbl in snap.get("blocks", ()):
+            c = lerp_color(col, (255, 255, 255), fl * 0.78) if fl > 0.02 else col
+            fill_c = lerp_color((14, 18, 34), c, 0.35 + 0.35 * (hp / max(1, max_hp)))
+            frame.draw_rect(bx, by, bx + bw, by + bh, fill_c, filled=True, glow_boost=0.25 + fl * 0.55)
+            frame.draw_rect(bx, by, bx + bw, by + bh, c, filled=False, thickness=2, glow_boost=0.80 + fl * 0.65)
+            txt = lbl if lbl else str(hp)
+            if bw >= 26 and bh >= 22:
+                frame.draw_callout(bx + bw * 0.5, by + bh * 0.5 + 1.0, txt, color_rgb=(255, 255, 255), progress=0.05, size=max(14, min(26, int(min(bw, bh) * 0.48))))
+        for px1, py1, px2, py2, pr, c1, c2, fl, stime in snap.get("portals", ()):
+            spin = (stime * 165.0) % 360.0
+            for px, py, pc in ((px1, py1, c1), (px2, py2, c2)):
+                c = lerp_color(pc, (255, 255, 255), fl * 0.65) if fl > 0.02 else pc
+                frame.draw_circle(px, py, pr * 0.88, lerp_color((8, 10, 22), c, 0.25), filled=True, alpha=0.85, glow_boost=0.35)
+                frame.draw_ring(px, py, pr, c, thickness=3, glow_boost=0.95 + fl * 0.6, start_deg=spin, end_deg=spin + 255.0)
+                frame.draw_ring(px, py, pr * 0.64, lerp_color(c, (255, 255, 255), 0.45), thickness=2, glow_boost=0.85, start_deg=-spin * 1.4, end_deg=-spin * 1.4 + 210.0)
         for cx, cy, half_len, ang_deg, th, col, fl, fcol, blades in snap.get("spinners", ()):
             c = lerp_color(col, fcol, fl * 0.85) if fl > 0.02 else col
             step_deg = 180.0 / blades if blades == 2 else (360.0 / blades)
@@ -1349,6 +1715,8 @@ class PhysicsWorld2D:
             if len(trail) >= 2 and trail_alpha > 0.01:
                 frame.draw_velocity_ribbon(trail, max_radius=r * 0.92, color_rgb=col, max_alpha=trail_alpha, glow_boost=0.68)
             frame.draw_orb(x, y, radius=r, color_rgb=col, alpha=1.0, glow_boost=orb_glow, hot_core=0.60)
+        for cx, cy, txt, ccol, prog in snap.get("callouts", ()):
+            frame.draw_callout(cx, cy, txt, color_rgb=ccol, progress=prog, size=24)
 
 
 class ParticleBurstSystem:
@@ -1533,6 +1901,34 @@ class AudioMixer:
                 + 0.20 * np.sin(2.0 * np.pi * (f * 3.0) * t) * np.exp(-t * (10.0 / dur))
                 + 0.08 * np.sin(2.0 * np.pi * (f * 4.0) * t) * np.exp(-t * (14.0 / dur))
             ) * attack
+        elif tb == "jelly":
+            attack = 1.0 - np.exp(-t * 220.0)
+            f_j = max(65.0, f * 0.55)
+            glide = f_j * (1.0 + 0.72 * np.exp(-t * 28.0)) * (1.0 + 0.08 * np.sin(2.0 * np.pi * 14.0 * t) * np.exp(-t * 7.0))
+            phase = 2.0 * np.pi * np.cumsum(glide) / float(self.sr)
+            sig = (np.sin(phase) * np.exp(-t * (6.5 / dur)) + 0.28 * np.sin(phase * 1.5) * np.exp(-t * (12.0 / dur))) * attack * 1.15
+        elif tb == "handpan":
+            attack = 1.0 - np.exp(-t * 260.0)
+            f_h = max(80.0, f * 0.85)
+            sig = (
+                0.32 * np.sin(2.0 * np.pi * (f_h * 0.5) * t) * np.exp(-t * (2.6 / dur))
+                + np.sin(2.0 * np.pi * f_h * t) * np.exp(-t * (3.4 / dur))
+                + 0.36 * np.sin(2.0 * np.pi * (f_h * 2.0) * t) * np.exp(-t * (6.2 / dur))
+                + 0.14 * np.sin(2.0 * np.pi * (f_h * 3.0) * t) * np.exp(-t * (11.0 / dur))
+            ) * attack
+        elif tb == "pluck":
+            attack = 1.0 - np.exp(-t * 1400.0)
+            sig = (
+                np.sin(2.0 * np.pi * f * t) * np.exp(-t * (8.5 / dur))
+                + 0.42 * np.sin(2.0 * np.pi * (f * 2.0) * t) * np.exp(-t * (16.0 / dur))
+                + 0.16 * np.sin(2.0 * np.pi * (f * 3.0) * t) * np.exp(-t * (26.0 / dur))
+            ) * attack * 1.05
+        elif tb == "bass_drop":
+            attack = 1.0 - np.exp(-t * 320.0)
+            f_b = max(48.0, min(145.0, f * 0.5))
+            glide = f_b * (1.0 + 0.85 * np.exp(-t * 16.0))
+            phase = 2.0 * np.pi * np.cumsum(glide) / float(self.sr)
+            sig = (np.sin(phase) + 0.25 * np.sin(phase * 2.0) * np.exp(-t * 14.0)) * np.exp(-t * (3.6 / dur)) * attack * 1.25
         elif tb == "thock":
             attack = 1.0 - np.exp(-t * 1800.0)
             glide = f * (1.0 + 0.35 * np.exp(-t * 95.0))
@@ -1672,6 +2068,10 @@ class AudioMixer:
         "royal_chimes": (0, 2, 7, 9, 12, 14, 16, 19, 16, 14, 12, 9, 7, 9, 12, 16),
         "dream_cascade": (0, 4, 7, 14, 12, 7, 4, 9, 5, 9, 12, 16, 14, 12, 9, 7),
         "boss_drop": (0, 0, 7, 3, 5, 7, 10, 12, 15, 12, 10, 7, 3, 5, 7, 12),
+        "arcade_rush": (0, 4, 7, 12, 7, 12, 16, 19, 16, 12, 9, 12, 14, 16, 19, 24),
+        "midnight_synth": (0, 3, 7, 10, 14, 10, 7, 3, 5, 8, 12, 15, 12, 8, 7, 10),
+        "neon_arpeggio": (0, 7, 11, 12, 16, 12, 11, 7, 2, 9, 12, 14, 17, 14, 12, 9),
+        "victory_fanfare": (0, 4, 7, 12, 12, 14, 16, 19, 16, 14, 12, 16, 19, 21, 24, 24),
     }
 
     def play_melody_note(

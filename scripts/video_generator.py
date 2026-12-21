@@ -50,7 +50,7 @@ except ModuleNotFoundError:
 WIDTH = 720
 HEIGHT = 1280
 FPS = 60
-SAMPLE_RATE = 44100
+SAMPLE_RATE = 48000
 
 
 def clamp_int(x, lo, hi):
@@ -169,34 +169,39 @@ def _format_error_context(code_str, err_text):
     return "\n".join(out)
 
 
-RENDER_FX_CHEATSHEET = """EXACT `import render_fx as fx` API REFERENCE (USE ONLY THESE EXACT SIGNATURES — ALL COLOR ARGS ACCEPT `(R,G,B)` TUPLES OR `"#rrggbb"` HEX STRINGS):
+RENDER_FX_CHEATSHEET = """EXACT `import render_fx as fx` API REFERENCE (CINEMA-2D v4 — ALL COLOR ARGS ACCEPT `(R,G,B)` TUPLES OR `"#rrggbb"` HEX STRINGS):
 - `fx.make_studio_backdrop(width, height, top_rgb=(7,8,20), bottom_rgb=(3,4,11), vignette=0.35)` -> `(H, W, 3)` float32 BGR backdrop
 - `fx.hex_to_rgb("#ff00aa")` -> `(R, G, B)` int tuple
 - `fx.spectrum_color(t, s=0.88, v=1.0, hue_start=0.52, hue_span=0.85)` / `fx.hsv_to_rgb(h, s, v)` / `fx.lerp_color(c1, c2, t)` -> `(R, G, B)`
-- BUILT-IN ZERO-OVERLAP 2D PHYSICS ENGINE (`fx.PhysicsWorld2D` — USE THIS FOR ANY BALLS/RACES/MAZES/PLINKO/RINGS/BINS SO BALLS NEVER OVERLAP OR TUNNEL THROUGH WALLS!):
+- BUILT-IN SPATIAL-HASH O(N) ZERO-OVERLAP 2D PHYSICS ENGINE (`fx.PhysicsWorld2D` — handles 1 to 250+ balls smoothly with ZERO overlap or tunneling!):
   * `world = fx.PhysicsWorld2D(width=720, height=1280, gravity=920.0, restitution=0.84, damping=0.9992, substeps=4)`
   * `world.add_ball(x, y, vx=0.0, vy=0.0, radius=13.0, color="#22d3ee", team="CYAN", trail_len=14, grow_on_bounce=0.0, speed_boost_on_bounce=1.0, max_radius=92.0)` -> ball dict (`b["x"], b["y"], b["vx"], b["vy"], b["r"], b["team"], b["active"]`; set `grow_on_bounce=1.2` or `speed_boost_on_bounce=1.03` for escalating viral physics!)
   * `world.add_peg(x, y, radius=7.0, color=(135,155,200), flash_color=None)`
   * `world.add_segment(x1, y1, x2, y2, thickness=4.0, color=(80,130,210), restitution=0.84)` (maze walls, funnels, ramps, column dividers, floors!)
+  * `world.add_block(x, y, w, h, hp=3, color="#22d3ee", restitution=0.92, label="")` (NEW! Glowing breakable HP neon block — displays live HP count, flashes on hit, shatters with shockwave + callout at HP=0! Emits `kind="block_hit"` / `"block_break"`!)
+  * `world.add_portal(x1, y1, x2, y2, radius=28.0, color1="#22d3ee", color2="#f97316", cooldown_sec=0.35)` (NEW! Paired luminous teleport portals — balls entering A warp out B & vice versa with dual shockwaves! Emits `kind="portal"`!)
   * `world.add_ring(cx, cy, radius, gap_angle_deg=0.0, gap_size_deg=48.0, angular_vel_deg=55.0, color="#22d3ee", thickness=4.0, restitution=0.98)` (rotating slotted ring with exact gap escape!)
   * `world.add_spinner(cx, cy, length=110.0, angle_deg=0.0, angular_vel_deg=95.0, thickness=6.0, color="#38bdf8", restitution=0.92, blades=2)` (rotating rigid paddle/sweeper/gate with tangential bat impulse!)
-  * `world.spawn_shockwave(x, y, color="#22d3ee", max_radius=95.0, life_sec=0.35)` (queues expanding neon shockwave rendered automatically by `draw_snapshot`; ring escapes & fast hits auto-trigger shockwaves!)
-  * `events = world.step(dt=1.0/fps, ball_collisions=True, bounds=(22, 195, width-22, height-30))` -> resolves all non-overlapping ball-ball, ball-peg, ball-segment, ball-spinner, ball-ring, and wall collisions; returns list of `{"kind": "peg"|"segment"|"spinner"|"ring"|"ring_escape"|"ball"|"wall", "x", "y", "speed", "ball_idx", "other_idx", "color"}`!
+  * `world.spawn_shockwave(x, y, color="#22d3ee", max_radius=95.0, life_sec=0.35)` (expanding neon shockwave drawn automatically by `draw_snapshot`)
+  * `world.spawn_callout(x, y, text="+1", color="#ffffff", life_sec=0.65)` (NEW! Floating impact micro-callout like `"+1"`, `"2x!"`, `"BREAK!"`, `"RING 9!"` drawn automatically by `draw_snapshot`!)
+  * `events = world.step(dt=1.0/fps, ball_collisions=True, bounds=(22, 195, width-22, height-30))` -> resolves all non-overlapping collisions, blocks, portals, spinners & rings; returns list of `{"kind": "peg"|"segment"|"block_hit"|"block_break"|"portal"|"spinner"|"ring"|"ring_escape"|"ball"|"wall", "x", "y", "speed", "ball_idx", "other_idx", "color"}`!
   * `snap = world.snapshot()` (store in `state["frames"]` during `init_state`!)
-  * `fx.PhysicsWorld2D.draw_snapshot(frame, snap, orb_glow=0.95, trail_alpha=0.62)` (renders all glowing walls, rotating spinners, shockwaves, flashing pegs, slotted rings, continuous velocity ribbons & orbs in 1 fast call!)
-- NEON SPARK BURSTS (`fx.ParticleBurstSystem` — great for impact sparks, ring shatters & finale explosions!):
-  * `sparks = fx.ParticleBurstSystem(max_particles=360)` -> call `sparks.emit(x, y, color_rgb, count=12, speed_range=(110, 420), life_sec=0.42)` on big hits, `sparks.step(dt)` each frame, store `sparks.snapshot()`, draw via `fx.ParticleBurstSystem.draw_snapshot(frame, spark_snap)`.
+  * `fx.PhysicsWorld2D.draw_snapshot(frame, snap, orb_glow=0.95, trail_alpha=0.62)` (renders walls, HP blocks, spinning portals, spinners, shockwaves, pegs, rings, velocity ribbons, orbs & floating callouts in 1 fast call!)
+- NEON SPARK BURSTS (`fx.ParticleBurstSystem` — great for impact sparks, block/ring shatters & finale explosions!):
+  * `sparks = fx.ParticleBurstSystem(max_particles=360)` -> `sparks.emit(x, y, color_rgb, count=12, speed_range=(110, 420), life_sec=0.42)`, `sparks.step(dt)`, `sparks.snapshot()`, `fx.ParticleBurstSystem.draw_snapshot(frame, spark_snap)`.
 - `frame = fx.StudioFrame(backdrop)` (attributes: `frame.base` float32 BGR canvas, `frame.glow` float32 BGR bloom buffer; aliases `frame.img`/`frame.canvas` -> `frame.base`):
-  * COOL MODERN VIRAL HEADINGS & LIVE HUD (NEVER draw boring plain text or ugly gray boxes!):
-    - `frame.draw_heading(title, subtitle="", y=42, style="cyber"|"gold"|"fire"|"emerald"|"rainbow"|"neon", accent_rgb=None, size=56)` (vibrant neon gradient display title + dark outline + glowing accent beam + spaced subtitle!)
-    - `frame.draw_scoreboard([("CYAN", 14, "#22d3ee"), ("PINK", 19, "#f43f5e"), ...], y=148)` (sleek glowing team dots, live counts & animated mini progress bars!)
-    - `frame.draw_progress_arc(cx, cy, radius=46, progress=0.65, color_rgb="#22d3ee", label="RINGS", value_text="8/12", thickness=7)` (sleek Apple-Watch-style glowing circular meter!)
-    - `frame.draw_winner_banner("PINK WINS!", color_rgb="#f43f5e", y=600, progress=1.0)` (dramatic glowing finale reveal!)
-    - `frame.draw_counter(text, y=82, font_size=46, color_rgb=(245,248,255))` (sleek minimalist single live counter)
+  * COOL MODERN VIRAL HEADINGS, MICRO-CALLOUTS & FINALE DEBATE BANNER:
+    - `frame.draw_heading(title, subtitle="", y=42, style="cyber"|"gold"|"fire"|"emerald"|"rainbow"|"neon", accent_rgb=None, size=56)`
+    - `frame.draw_scoreboard([("CYAN", 14, "#22d3ee"), ("PINK", 19, "#f43f5e"), ...], y=148)`
+    - `frame.draw_progress_arc(cx, cy, radius=46, progress=0.65, color_rgb="#22d3ee", label="RINGS", value_text="8/12", thickness=7)`
+    - `frame.draw_winner_banner("CYAN WINS!", color_rgb="#22d3ee", y=600, progress=1.0, subtitle="DID YOU PICK CYAN? COMMENT BELOW")` (dramatic 1.8s finale payoff + debate trigger!)
+    - `frame.draw_callout(x, y, "+1", color_rgb="#ffffff", progress=0.35, size=24)`
+    - `frame.draw_vignette_pulse(color_rgb="#22d3ee", intensity=0.35)` (neon edge flash pulse on shatters/climax!)
+    - `frame.draw_counter(text, y=82, font_size=46, color_rgb=(245,248,255))`
   * 2D LUMINOUS PRIMITIVES:
     - `frame.draw_orb(x, y, radius, color_rgb, alpha=1.0, glow_boost=0.95, hot_core=0.55)`
-    - `frame.draw_velocity_ribbon(points_list, max_radius=12.0, color_rgb="#22d3ee", tip_color_rgb=None, max_alpha=0.72, glow_boost=0.68)` (continuous tapered glowing comet ribbon — no dotted gaps!)
-    - `frame.draw_shockwave(cx, cy, radius, color_rgb="#22d3ee", progress=0.35, thickness=4)` (dual-ring white-hot impact shockwave!)
+    - `frame.draw_velocity_ribbon(points_list, max_radius=12.0, color_rgb="#22d3ee", tip_color_rgb=None, max_alpha=0.72, glow_boost=0.68)`
+    - `frame.draw_shockwave(cx, cy, radius, color_rgb="#22d3ee", progress=0.35, thickness=4)`
     - `frame.draw_trail(points_list, radius, color_rgb, max_alpha=0.62, glow_boost=0.45, shrink=0.45)`
     - `frame.draw_peg(x, y, radius, base_rgb=(145,160,200), flash=0.0, flash_rgb=(255,255,255))`
     - `frame.draw_ring(cx, cy, radius, color_rgb, thickness=3, glow_boost=0.75, start_deg=0.0, end_deg=360.0)`
@@ -208,17 +213,17 @@ RENDER_FX_CHEATSHEET = """EXACT `import render_fx as fx` API REFERENCE (USE ONLY
     - `frame.draw_line(p1, p2, color_rgb, thickness=2, glow_boost=0.55)`
     - `frame.draw_ripple(cx, cy, radius, color_rgb, intensity=0.7)`
     - `frame.draw_rect(x0, y0, x1, y1, color_rgb, filled=True, thickness=2, glow_boost=0.4)`
-    - `frame.apply_camera_shake(dx=0.0, dy=0.0, zoom=1.0)` (optional subtle climax micro-shake / impact zoom right before `finalize()`)
+    - `frame.apply_camera_shake(dx=0.0, dy=0.0, zoom=1.0)` (climax micro-shake / impact zoom right before `finalize()`)
     - `frame.finalize(bloom_strength=0.85, bloom_radius=21)` -> `(height, width, 3)` uint8 RGB!
-- MUSICAL SCALE & MELODY SEQUENCER HELPERS:
-  * `fx.scale_freq(index: int, scale_name="pentatonic", root_midi=60, octaves=3)` -> returns a **SINGLE `float` Hz**!
-  * `fx.scale_freqs(count=16, scale_name="pentatonic", root_midi=60, octaves=3)` -> returns a **`list[float]`** of `count` frequencies!
+- MUSICAL SCALE & MELODY SEQUENCER HELPERS (48 kHz STUDIO ASMR):
+  * `fx.scale_freq(index: int, scale_name="pentatonic", root_midi=60, octaves=3)` -> **SINGLE `float` Hz**
+  * `fx.scale_freqs(count=16, scale_name="pentatonic", root_midi=60, octaves=3)` -> **`list[float]`**
   * Valid `scale_name`: `"pentatonic"`, `"minor_pentatonic"`, `"major"`, `"minor"`, `"lydian"`, `"dorian"`, `"hirajoshi"`.
 - `mixer = fx.AudioMixer(duration_sec, sample_rate)`:
-  * `mixer.play_melody_note(t_sec, step_idx, motif="euphoria"|"tension_climb"|"cyber_pulse"|"royal_chimes"|"dream_cascade"|"boss_drop", root_midi=60, pan=0.0, velocity=0.76, timbre="marimba", decay_sec=0.48, add_bass_every=8)` -> **PREFERRED!** Advances a catchy harmonic melody on every bounce with warm sub-bass anchor!
-  * `mixer.add_note(t_sec, freq_hz, pan=-0.9..0.9, velocity=0.75, timbre="marimba"|"crystal"|"kalimba"|"glass"|"harp"|"piano"|"bell"|"thock"|"sub", decay_sec=0.45)`
-  * `mixer.add_chord(t_sec, freqs_hz, pan=0.0, velocity=0.65, timbre="piano", decay_sec=0.85, strum_sec=0.018)` (lush finale/climax chord!)
-  * `mixer.add_riser(t_start, duration, f_start=180.0, f_end=880.0, volume=0.22, pan=0.0)` (smooth pitch-rising tension sweep!)
+  * `mixer.play_melody_note(t_sec, step_idx, motif="euphoria"|"tension_climb"|"cyber_pulse"|"royal_chimes"|"dream_cascade"|"boss_drop"|"arcade_rush"|"midnight_synth"|"neon_arpeggio"|"victory_fanfare", root_midi=60, pan=0.0, velocity=0.76, timbre="jelly", decay_sec=0.48, add_bass_every=8)` -> **PREFERRED!**
+  * `mixer.add_note(t_sec, freq_hz, pan=-0.9..0.9, velocity=0.75, timbre="jelly"|"handpan"|"pluck"|"bass_drop"|"marimba"|"kalimba"|"harp"|"piano"|"thock"|"sub"|"crystal"|"glass"|"bell", decay_sec=0.45)`
+  * `mixer.add_chord(t_sec, freqs_hz, pan=0.0, velocity=0.65, timbre="handpan", decay_sec=0.90, strum_sec=0.018)`
+  * `mixer.add_riser(t_start, duration, f_start=180.0, f_end=880.0, volume=0.22, pan=0.0)`
   * `mixer.add_drone(t_start, duration, freq_hz, volume=0.18, pan=0.0)`
   * `mixer.add_noise_burst(t_sec, duration=0.14, pan=0.0, velocity=0.35)`
   * `mixer.finalize(reverb_mix=0.22)` -> `(N, 2)` float32 stereo audio!"""
@@ -387,15 +392,17 @@ BRAIN'S SELF-LEARNED CREATIVE RULES (obey strictly):
 CHANNEL INSIGHTS & WINNING PATTERNS TO HONOR:
 {json.dumps(insight_context, ensure_ascii=False)[:1800]}
 
-AESTHETIC & ENGINEERING LAWS (WHY THESE CINEMA-2D VIDEOS GO 10M+ VIRAL):
-1. **100% PURE FLAT 2D ONLY — STRICTLY ZERO FAKE 3D!** NEVER write 3D projection matrices, z-coordinates, fake 3D toruses, gyroscopes, extruded 3D crystals, or perspective cameras! Execute every concept as a razor-sharp, full-frame **Cinema-2D** physics simulation or harmonic kinetic art piece!
-2. **USE `fx.PhysicsWorld2D` + `fx.ParticleBurstSystem` FOR DOPAMINE KINETICS**: Never write buggy ad-hoc collision loops where balls overlap or clip walls! `PhysicsWorld2D` gives you zero-overlap ball-ball separation, opt-in `grow_on_bounce` / `speed_boost_on_bounce`, rotating paddles (`add_spinner`), flashing pegs, maze/funnel/column walls, rotating slotted rings, automatic impact shockwaves (`draw_shockwave`), and continuous glowing comet ribbons (`draw_velocity_ribbon`) out of the box! Emit neon sparks via `ParticleBurstSystem` on big hits/escapes and trigger a subtle climax `frame.apply_camera_shake(dx, dy, zoom=1.03)` on breakthroughs/finale!
+AESTHETIC & ENGINEERING LAWS (WHY THESE CINEMA-2D v4 VIDEOS GO 10M+ VIRAL ON BOTH YT SHORTS & IG REELS):
+1. **100% PURE FLAT 2D ONLY — STRICTLY ZERO FAKE 3D!** NEVER write 3D projection matrices, z-coordinates, fake 3D toruses, gyroscopes, extruded 3D crystals, or perspective cameras! Execute every concept as a razor-sharp, full-frame **Cinema-2D v4** physics simulation or harmonic kinetic art piece!
+2. **USE `fx.PhysicsWorld2D` (SPATIAL-HASH O(N)) + `fx.ParticleBurstSystem` FOR DOPAMINE KINETICS**: Never write buggy ad-hoc collision loops! `PhysicsWorld2D` gives you blazing-fast spatial-hash zero-overlap collisions (even for 200+ balls!), opt-in `grow_on_bounce` / `speed_boost_on_bounce`, **breakable HP neon blocks** (`add_block`), **teleport portals** (`add_portal`), rotating paddles (`add_spinner`), flashing pegs, maze/funnel/column walls, rotating slotted rings, automatic impact shockwaves (`draw_shockwave`), **floating impact micro-callouts** (`world.spawn_callout(x, y, "+1"|"BREAK!"|"2x!")`), and continuous glowing comet ribbons (`draw_velocity_ribbon`) out of the box! Emit neon sparks via `ParticleBurstSystem` on big hits/escapes and trigger subtle climax `frame.apply_camera_shake(dx, dy, zoom=1.03)` + `frame.draw_vignette_pulse(color, intensity)` on breakthroughs & finale!
 3. **FULL-FRAME 9:16 VERTICAL COMPOSITION**: Fill 75-85% of the 720x1280 stage! Put cool heading/scoreboard at `y=42..185`, optional sleek live meter (`frame.draw_progress_arc`) in a clean corner/header, and span your active 2D playfield/pattern from `x=24..696` and `y=200..1225` (NEVER a tiny floating shape with dead black margins!).
-4. **0.2s SCROLL-STOP HEADINGS & LIVE STAKES**: Render the blueprint's punchy `screen_heading` via `frame.draw_heading(title, subtitle, y=42, style="cyber"|"gold"|"fire"|"emerald"|"rainbow")`, add `frame.draw_scoreboard(...)` for races or `frame.draw_progress_arc(...)` for escalating speed/size/ring countdowns, and trigger `frame.draw_winner_banner(...)` in the final 2 seconds when there is a winner/breakthrough!
-5. **ADDICTIVE BOUNCE-SYNCED MELODY AUDIO (SOUND-ON REWATCH ENGINE!)**:
+4. **0.2s SCROLL-STOP HEADINGS + MANDATORY 1.8s ON-SCREEN FINALE PAYOFF (YT SHORTS COMMENT ENGINE!)**:
+   - Render the blueprint's punchy `screen_heading` via `frame.draw_heading(title, subtitle, y=42, style="cyber"|"gold"|"fire"|"emerald"|"rainbow")`, add `frame.draw_scoreboard(...)` for races or `frame.draw_progress_arc(...)` for escalating countdowns/HP/rings!
+   - **MANDATORY FINAL 1.8s PAYOFF (CRITICAL FOR YOUTUBE SHORTS WHERE VIEWERS DON'T READ DESCRIPTIONS!)**: In the final `1.8s` (`t_sec >= duration_sec - 1.8`), ALWAYS reveal a crisp, dramatic **`frame.draw_winner_banner(headline, color_rgb, progress=min(1.0, (t_sec - (duration_sec - 1.8)) / 0.35), subtitle=debate_prompt)`** using the blueprint's `finale_callout` or the real simulation winner/climax (e.g., `headline="CYAN WINS!"`, `subtitle="DID YOU PICK CYAN? COMMENT BELOW"` or `headline="10/10 RINGS CLEARED!"`, `subtitle="WOULD YOU BET ON IT? RATE 1-10"`) paired with a particle celebration burst, vignette pulse & triumphant chord!
+5. **ADDICTIVE 48 kHz BOUNCE-SYNCED MELODY AUDIO (SOUND-ON REWATCH ENGINE!)**:
    - Frame 0 (`u=0`) MUST ALREADY have bright luminous motion & elements in action (peak brightness >= 150!).
-   - Every 2-3 seconds must visibly escalate (balls growing/accelerating, rings shattering with shockwaves, spinners accelerating, columns racing) into a jaw-dropping finale!
-   - Use **`mixer.play_melody_note(t_sec, step_idx, motif=..., root_midi=60, pan=..., velocity=..., timbre=..., add_bass_every=8)`** so EVERY bounce/collision advances a real catchy harmonic melody with sub-bass anchor (NEVER dull random pings!), add a smooth `mixer.add_riser(...)` into the climax, and finish with a lush `mixer.add_chord(...)` on the finale breakthrough (cap at <= 1200 notes)!
+   - Every 2-3 seconds must visibly escalate (blocks shattering, portals warping, balls growing/multiplying, rings breaking, spinners accelerating) into a jaw-dropping finale!
+   - Use **`mixer.play_melody_note(t_sec, step_idx, motif=..., root_midi=60, pan=..., velocity=..., timbre=..., add_bass_every=8)`** preferring warm/deep tactile timbres (`"jelly"`, `"handpan"`, `"pluck"`, `"marimba"`, `"kalimba"`, `"piano"`, `"thock"`, `"bass_drop"`) over shrill clinks, add a smooth `mixer.add_riser(...)` into the climax, and finish with a lush `mixer.add_chord(...)` on the finale breakthrough (cap at <= 1200 notes)!
 
 {RENDER_FX_CHEATSHEET}
 
