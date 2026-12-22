@@ -74,6 +74,67 @@ def trash_drive_file(drive_file_id):
     return {"deleted_drive_file_id": drive_file_id, "drive_live_count": len(live), "drive_live_files": live}
 
 
+def cleanup_retired_drive_files(state):
+    """Safely delete Pair 1 retired_old_niche MP4s from Google Drive (never touches Pair 2 or active Mind Lab files)."""
+    p1_room = ((state.get("store_room") or {}).get("pair1")) or []
+    targets = []
+    for rec in p1_room:
+        if not isinstance(rec, dict):
+            continue
+        if rec.get("status") != "retired_old_niche":
+            continue
+        fid = str(rec.get("drive_file_id") or "").strip()
+        fname = str(rec.get("drive_file_name") or "")
+        vid = str(rec.get("video_id") or "")
+        if not fid:
+            continue
+        if re.search(r"bounc|pair2", f"{fname} {vid}", flags=re.IGNORECASE):
+            continue
+        targets.append({"video_id": vid, "drive_file_id": fid, "drive_file_name": fname})
+
+    if not targets:
+        live = list_store_room_videos("pair1")
+        return {
+            "purged_drive_file_ids": [],
+            "purged_videos": [],
+            "errors": [],
+            "drive_live_count": len(live),
+            "drive_live_files": live,
+            "note": "No retired_old_niche Pair 1 MP4s remaining to purge.",
+        }
+
+    token = get_drive_access_token()
+    purged_ids = []
+    purged_videos = []
+    errors = []
+    for t in targets:
+        fid = t["drive_file_id"]
+        try:
+            r = requests.delete(
+                f"{URL_GOOGLE_API}/drive/v3/files/{fid}?supportsAllDrives=true",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=30,
+            )
+            if r.status_code in (200, 204, 404):
+                purged_ids.append(fid)
+                purged_videos.append({**t, "http_status": r.status_code})
+                print(f"[CleanupDrive] Purged retired Pair 1 file {fid} ({t['drive_file_name'] or t['video_id']}) HTTP {r.status_code}", flush=True)
+            else:
+                errors.append(f"{fid}: HTTP {r.status_code} {r.text[:140]}")
+        except Exception as exc:
+            errors.append(f"{fid}: {str(exc)[:140]}")
+
+    live = list_store_room_videos("pair1")
+    return {
+        "purged_drive_file_ids": purged_ids,
+        "purged_videos": purged_videos,
+        "errors": errors,
+        "drive_live_count": len(live),
+        "drive_live_files": live,
+        "note": f"Purged {len(purged_ids)}/{len(targets)} retired_old_niche Pair 1 file(s); live Pair 1 Drive files={len(live)}.",
+    }
+
+
 def optimize_stalled_shorts(pair, state, max_edits=2, max_views=200):
     creds = get_pair_credentials(pair)
     yt_tok = creds.get("yt_token")
@@ -169,6 +230,8 @@ Return ONLY JSON:
                 continue
             if "#shorts" not in new_title.lower():
                 new_title = f"{new_title[:91].rstrip()} #Shorts"
+            else:
+                new_title = re.sub(r"#shorts\b", "#Shorts", new_title, flags=re.IGNORECASE)[:100]
             new_desc = re.sub(r"send\s+this\s+to\s+someone\s+who\s+needs\s+(?:a|their)\s+brain\s+(?:reset|refreshed)[!.\s]*", "", str(new_pkg.get("description") or cur_desc), flags=re.I).strip()[:4500]
             new_tags = [re.sub(r"^#+", "", str(t)).strip() for t in (new_pkg.get("tags") or []) if str(t).strip()][:15]
 
@@ -227,6 +290,10 @@ def main():
         if args.mode == "trash_drive_file":
             res = trash_drive_file(args.drive_file_id)
             out = {"status": "ok", "mode": args.mode, "channel_pair": "pair1", **res}
+        elif args.mode == "cleanup_drive":
+            state = fetch_brain_state(worker_url) if worker_url else {}
+            res = cleanup_retired_drive_files(state)
+            out = {"status": "ok", "mode": "cleanup_drive", "channel_pair": "pair1", **res}
         else:
             state = fetch_brain_state(worker_url) if worker_url else {}
             res = optimize_stalled_shorts(args.channel_pair, state, max_edits=args.max_edits, max_views=args.max_views)
@@ -237,7 +304,7 @@ def main():
 
         post_callback(worker_url, secret, {
             "hand": "channel_optimizer",
-            "channel_pair": args.channel_pair,
+            "channel_pair": "pair1" if args.mode in ("trash_drive_file", "cleanup_drive") else args.channel_pair,
             "data": out,
         })
     except Exception as err:

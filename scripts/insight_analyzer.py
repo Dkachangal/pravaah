@@ -1187,6 +1187,28 @@ def _compute_platform_health(yt_data, ig_data):
     }
 
 
+PAIR1_MIND_LAB_PIVOT_UTC = datetime(2026, 12, 21, 19, 45, 0, tzinfo=timezone.utc)
+
+
+def _is_pair1_post_pivot(item, ts_key="published_at"):
+    meta = (item.get("pravaah_meta") or {}) if isinstance(item, dict) else {}
+    if str(meta.get("production_mode") or "").lower() == "cinema_mind_60fps":
+        return True
+    if "cinema_mind" in str(meta.get("generation_mode") or "").lower():
+        return True
+    raw_ts = str((item or {}).get(ts_key) or "").strip()
+    if raw_ts:
+        try:
+            dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            if dt >= PAIR1_MIND_LAB_PIVOT_UTC:
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
     """Builds a compact, un-truncated digest of ALL videos/reels + IST timing & feature matrices."""
     yt_videos = yt_data.get("videos") or []
@@ -1206,7 +1228,27 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
         likes_key="likes",
         ret_getter=lambda m: m.get("avg_watch_time_sec"),
     )
-    duration_matrix = _compute_duration_matrix(yt_videos)
+    if channel_pair == "pair1":
+        p1_post_yt = [v for v in yt_videos if _is_pair1_post_pivot(v, "published_at")]
+        p1_pre_yt = [v for v in yt_videos if not _is_pair1_post_pivot(v, "published_at")]
+        p1_post_ig = [m for m in ig_media if _is_pair1_post_pivot(m, "timestamp")]
+        duration_matrix = (
+            _compute_duration_matrix(p1_post_yt)
+            if p1_post_yt
+            else [{"note": "0 post-pivot Mind Lab YT uploads yet — DO NOT apply pre_pivot_legacy silent-physics 16-18s duration caps to voice-narrated Mind Lab episodes (natural 22-32s storytelling)."}]
+        )
+        legacy_duration_matrix = _compute_duration_matrix(p1_pre_yt) if p1_pre_yt else []
+        era_summary = {
+            "pivot_utc": PAIR1_MIND_LAB_PIVOT_UTC.isoformat(),
+            "post_pivot_mind_lab_yt_count": len(p1_post_yt),
+            "post_pivot_mind_lab_ig_count": len(p1_post_ig),
+            "pre_pivot_legacy_yt_count": len(p1_pre_yt),
+            "pre_pivot_legacy_duration_reference_only": legacy_duration_matrix,
+        }
+    else:
+        duration_matrix = _compute_duration_matrix(yt_videos)
+        era_summary = {}
+
     bouncy_features = _compute_bouncy_feature_matrix(yt_videos) if channel_pair == "pair2" else {}
     pair1_creative = _compute_pair1_creative_matrix(yt_videos, ig_media) if channel_pair == "pair1" else {}
     platform_health = _compute_platform_health(yt_data, ig_data)
@@ -1221,6 +1263,7 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
         "computed_summary": yt_data.get("computed_summary"),
         "ist_posting_time_performance": yt_timing,
         "duration_performance": duration_matrix,
+        **({"pair1_era_split": era_summary} if era_summary else {}),
         "bouncy_feature_performance": bouncy_features,
         "pair1_creative_attribution": pair1_creative,
         "warnings": yt_data.get("warnings"),
@@ -1228,6 +1271,7 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
             {
                 "id": v.get("youtube_video_id"),
                 "type": v.get("video_type"),
+                **({"era": "post_pivot_mind_lab" if _is_pair1_post_pivot(v, "published_at") else "pre_pivot_legacy"} if channel_pair == "pair1" else {}),
                 "title": v.get("title"),
                 "pub_utc": str(v.get("published_at") or "")[:19],
                 "pub_ist": _parse_iso_to_ist(v.get("published_at")).strftime("%Y-%m-%d %H:%M IST") if _parse_iso_to_ist(v.get("published_at")) else "",
@@ -1240,7 +1284,7 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
                 "avg_dur_s": (v.get("analytics_window") or {}).get("avg_view_duration_sec"),
                 "shares": (v.get("analytics_window") or {}).get("shares"),
                 "subs": (v.get("analytics_window") or {}).get("subscribers_gained"),
-                "meta": (v.get("pravaah_meta") or {}).get("signature") or (v.get("pravaah_meta") or {}).get("director_notes") or "",
+                "meta": (v.get("pravaah_meta") or {}).get("signature") or (v.get("pravaah_meta") or {}).get("pillar") or (v.get("pravaah_meta") or {}).get("director_notes") or "",
                 "comments_sample": v.get("viewer_comments") or [],
             }
             for v in yt_videos
@@ -1259,6 +1303,7 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
             {
                 "id": m.get("instagram_media_id"),
                 "fmt": f"{m.get('media_product_type')}:{m.get('media_type')}",
+                **({"era": "post_pivot_mind_lab" if _is_pair1_post_pivot(m, "timestamp") else "pre_pivot_legacy"} if channel_pair == "pair1" else {}),
                 "pub_utc": str(m.get("timestamp") or "")[:19],
                 "pub_ist": _parse_iso_to_ist(m.get("timestamp")).strftime("%Y-%m-%d %H:%M IST") if _parse_iso_to_ist(m.get("timestamp")) else "",
                 "caption": str(m.get("caption") or "")[:90],
@@ -1271,7 +1316,7 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
                 "save_pct": m.get("save_rate_pct"),
                 "share_pct": m.get("share_rate_pct"),
                 "avg_watch_s": m.get("avg_watch_time_sec"),
-                "meta": (m.get("pravaah_meta") or {}).get("signature") or (m.get("pravaah_meta") or {}).get("director_notes") or "",
+                "meta": (m.get("pravaah_meta") or {}).get("signature") or (m.get("pravaah_meta") or {}).get("pillar") or (m.get("pravaah_meta") or {}).get("director_notes") or "",
                 "comments_sample": m.get("viewer_comments") or [],
             }
             for m in ig_media
@@ -1281,6 +1326,7 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
         "yt_ist_timing": yt_timing,
         "ig_ist_timing": ig_timing,
         "duration_performance": duration_matrix,
+        **({"pair1_era_split": era_summary} if era_summary else {}),
         "bouncy_feature_performance": bouncy_features,
         "pair1_creative_attribution": pair1_creative,
         "platform_health": platform_health,
@@ -1311,8 +1357,9 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
     pair_rules = (
         """PAIR 1 SPECIFIC CONSTRAINTS (@loop.smooth — THE HUMAN MIND LAB 60fps):
 - Pair 1 has PERMANENTLY PIVOTED away from silent physics/bouncing-ball loops to **Voice-Narrated 60 FPS Editorial Motion-Graphics Shorts about Dark Psychology, Hidden Human Behavior, Cognitive Biases, Neuroscience & Interactive Brain Tests** (`cinema_mind_60fps`, neural voiceover + word-synced karaoke captions + 48kHz cinema sound design).
-- NEVER recommend silent bouncing-ball or physics-loop videos for Pair 1! Legacy pre-pivot physics videos in historical data are retired — extract ONLY transferable timing/packaging insights from them and evaluate new `cinema_mind_60fps` pillars (`dark_psychology`, `interactive_mind_test`, `neuroscience_habit`, `social_body_language`, `cognitive_bias_paradox`) aggressively!
-- In `next_trend_analyzer_directive`, guide Pair 1's next viral human-mind angles, 0.5s personal spoken hooks, seamless end-to-start narrative loops, comment/share triggers, and voice/visual pacing backed by real views, AVP, comments, and shares."""
+- STRICT ERA ISOLATION: Videos tagged `era="pre_pivot_legacy"` are RETIRED silent physics loops! NEVER apply `pre_pivot_legacy` duration rules (like "kill videos >22s" or "strictly 16-18s") to voice-narrated `cinema_mind_60fps` Mind Lab stories — narrated stories naturally run ~22-32s based on spoken pacing, and their optimal duration MUST be learned ONLY from `era="post_pivot_mind_lab"` uploads!
+- NEVER recommend silent bouncing-ball or physics-loop videos for Pair 1! Extract ONLY transferable IST posting-window & IG hook-caption insights from legacy data, and evaluate new `cinema_mind_60fps` pillars (`dark_psychology`, `interactive_mind_test`, `neuroscience_habit`, `social_body_language`, `cognitive_bias_paradox`) aggressively!
+- In `next_trend_analyzer_directive`, guide Pair 1's next viral human-mind angles, 0.5s personal spoken hooks, seamless end-to-start narrative loops, comment/share triggers, and natural voice/visual pacing backed by post-pivot views, AVP, comments, and shares."""
         if channel_pair == "pair1"
         else """PAIR 2 SPECIFIC CONSTRAINTS (@balls.bouncy — EXTENDED UNIQUENESS LAW):
 - Pair 2 has 18 visual themes (`classic`, `neon-night`, `synthwave`, `candy`, `ocean`, `galaxy`, `sunset`, `forest`, `lava`, `ice`, `gold`, `pastel`, `monochrome`, `cyberpunk`, `aurora-ice`, `volcanic`, `emerald-matrix`, `vapor-sunset`), 33+ shapes + custom polygons, and 30 sound materials (including 10 deep jelly & tactile ASMR materials: `jelly`, `mochi`, `slime`, `handpan`, `bongo`, `tongue-drum`, `velvet`, `raindrop`, `bamboo`, `sub-marimba`, plus `rubber`, `bubble`, `thock`, `drum`, `boing`, `felt`, `marimba`, `wood`, `water`, `kalimba`, `piano`).

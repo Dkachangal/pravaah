@@ -330,7 +330,7 @@ def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_
         else:
             yt_title = f"{clean_title[: 100 - len(suffix)].rstrip()}{suffix}"
     else:
-        yt_title = clean_title[:100]
+        yt_title = re.sub(r"#shorts\b", "#Shorts", clean_title, flags=re.IGNORECASE)[:100]
 
     if ai_pkg and ai_pkg.get("yt_description") and not used_strong_override:
         yt_body, yt_ai_tags = _extract_and_strip_inline_hashtags(_scrub_generic_spam(str(ai_pkg["yt_description"])))

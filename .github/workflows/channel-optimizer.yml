@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Mode: optimize_stalled or trash_drive_file"
+        description: "Mode: optimize_stalled, trash_drive_file, or cleanup_drive"
         required: false
         default: "optimize_stalled"
         type: string

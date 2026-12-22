@@ -1024,15 +1024,385 @@
     ctx.restore();
   }
 
+  // ==========================================================================
+  // 5. CINEMAKIT v2 STORYTELLING PROPS (FACE SCAN, HEART, MASK, SPLIT, GAUGE, CLOUD)
+  // ==========================================================================
+  function drawFaceScan(ctx, cx, cy, r, opts) {
+    const o = opts || {};
+    const t = o.t || 0;
+    const accent = o.accent || "#38bdf8";
+    const hot = o.hotColor || "#f43f5e";
+    const smile = clamp(o.smile == null ? 0.5 : o.smile, -1, 1);
+    const eyeTwitch = clamp01(o.eyeTwitch == null ? 0 : o.eyeTwitch);
+    const scanLine = o.scanLine !== false;
+    const targetEye = o.targetEye || ""; // "left"|"right"|""
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Stylized geometric head silhouette with subtle neon rim
+    ctx.fillStyle = "rgba(11,17,32,0.90)";
+    ctx.strokeStyle = hexToRgba(accent, 0.85);
+    ctx.lineWidth = 3.2;
+    ctx.shadowColor = hexToRgba(accent, 0.45);
+    ctx.shadowBlur = 18;
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.bezierCurveTo(r * 0.82, -r * 0.95, r * 0.86, -r * 0.1, r * 0.72, r * 0.45);
+    ctx.bezierCurveTo(r * 0.56, r * 0.88, r * 0.25, r * 1.04, 0, r * 1.04);
+    ctx.bezierCurveTo(-r * 0.25, r * 1.04, -r * 0.56, r * 0.88, -r * 0.72, r * 0.45);
+    ctx.bezierCurveTo(-r * 0.86, -r * 0.1, -r * 0.82, -r * 0.95, 0, -r);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Facial biometric mesh lines
+    ctx.strokeStyle = hexToRgba(accent, 0.18);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.82); ctx.lineTo(0, r * 0.86);
+    ctx.moveTo(-r * 0.65, -r * 0.12); ctx.lineTo(r * 0.65, -r * 0.12);
+    ctx.moveTo(-r * 0.52, r * 0.36); ctx.lineTo(r * 0.52, r * 0.36);
+    ctx.stroke();
+
+    // Eyes with optional subtle micro-twitch on lower eyelid
+    const ex = r * 0.31, ey = -r * 0.12;
+    const blink = Math.sin(t * 1.1) > 0.97 ? 0.15 : 1.0;
+    for (const side of [-1, 1]) {
+      const isTarget = (side === -1 && targetEye === "left") || (side === 1 && targetEye === "right");
+      const twitchOff = (isTarget || eyeTwitch > 0) ? Math.sin(t * 28) * 3.5 * eyeTwitch : 0;
+      ctx.save();
+      ctx.translate(side * ex, ey);
+      ctx.strokeStyle = isTarget ? hot : accent;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.17, 0);
+      ctx.quadraticCurveTo(0, -r * 0.13 * blink, r * 0.17, 0);
+      ctx.quadraticCurveTo(0, r * 0.11 * blink + twitchOff, -r * 0.17, 0);
+      ctx.stroke();
+
+      ctx.fillStyle = isTarget ? hot : accent;
+      ctx.shadowColor = isTarget ? hot : accent;
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(Math.sin(t * 1.3) * 3, 0, r * 0.055, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (isTarget) {
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = hot;
+        ctx.lineWidth = 2.4;
+        const rr = r * 0.24 + Math.sin(t * 7) * 3;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath(); ctx.arc(0, 0, rr, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    }
+
+    // Expressive mouth curve (smile > 0 upward, < 0 tense/down)
+    ctx.strokeStyle = hexToRgba("#f8fafc", 0.9);
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.28, r * 0.42);
+    ctx.quadraticCurveTo(0, r * 0.42 + smile * r * 0.22, r * 0.28, r * 0.42);
+    ctx.stroke();
+
+    // Sweeping horizontal biometric laser scan line
+    if (scanLine) {
+      const sy = -r * 0.9 + ((t * 0.55) % 1) * (r * 1.85);
+      const sg = ctx.createLinearGradient(-r * 0.9, sy, r * 0.9, sy);
+      sg.addColorStop(0, "rgba(0,0,0,0)");
+      sg.addColorStop(0.5, hexToRgba(hot, 0.85));
+      sg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.strokeStyle = sg;
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(-r * 0.88, sy); ctx.lineTo(r * 0.88, sy); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawHeart(ctx, cx, cy, r, opts) {
+    const o = opts || {};
+    const t = o.t || 0;
+    const accent = o.accent || "#f43f5e";
+    const cracked = clamp01(o.cracked == null ? 0 : o.cracked);
+    const shield = clamp01(o.shield == null ? 0 : o.shield);
+    const beat = 1 + Math.pow(Math.max(0, Math.sin(t * 3.8)), 6) * 0.08;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(beat, beat);
+
+    const rg = ctx.createRadialGradient(0, 0, r * 0.15, 0, 0, r * 1.6);
+    rg.addColorStop(0, hexToRgba(accent, 0.30));
+    rg.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = rg;
+    ctx.beginPath(); ctx.arc(0, 0, r * 1.6, 0, Math.PI * 2); ctx.fill();
+
+    ctx.fillStyle = "rgba(15,23,42,0.9)";
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 4;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 22;
+    ctx.beginPath();
+    ctx.moveTo(0, r * 0.82);
+    ctx.bezierCurveTo(-r * 1.15, r * 0.15, -r * 1.12, -r * 0.88, 0, -r * 0.32);
+    ctx.bezierCurveTo(r * 1.12, -r * 0.88, r * 1.15, r * 0.15, 0, r * 0.82);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    if (cracked > 0.02) {
+      ctx.shadowBlur = 14;
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.32);
+      ctx.lineTo(-r * 0.16 * cracked, r * 0.02);
+      ctx.lineTo(r * 0.14 * cracked, r * 0.24);
+      ctx.lineTo(-r * 0.08 * cracked, r * 0.56 * cracked + r * 0.2);
+      ctx.stroke();
+    }
+
+    if (shield > 0.02) {
+      ctx.shadowBlur = 16;
+      ctx.strokeStyle = hexToRgba("#38bdf8", shield * 0.85);
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([12, 7]);
+      ctx.beginPath(); ctx.arc(0, 0, r * 1.18, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+  }
+
+  function drawMask(ctx, cx, cy, r, opts) {
+    const o = opts || {};
+    const t = o.t || 0;
+    const accent = o.accent || "#38bdf8";
+    const hot = o.hotColor || "#f43f5e";
+    const split = clamp01(o.split == null ? 0.25 : o.split); // 0 = unified mask, 1 = mask pulls apart revealing shadow
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Hidden dark shadow core behind mask
+    if (split > 0.05) {
+      ctx.fillStyle = hexToRgba(hot, 0.22 * split);
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = hot;
+      ctx.shadowColor = hot;
+      ctx.shadowBlur = 18;
+      ctx.beginPath();
+      ctx.arc(-r * 0.24, -r * 0.08, r * 0.075, 0, Math.PI * 2);
+      ctx.arc(r * 0.24, -r * 0.08, r * 0.075, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Left and right mask halves separating smoothly
+    const dx = split * r * 0.52;
+    const rot = split * 0.18;
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.translate(side * dx, Math.sin(t * 2) * 3);
+      ctx.rotate(side * rot);
+      ctx.fillStyle = "rgba(15,23,42,0.94)";
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 3.4;
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.92);
+      ctx.bezierCurveTo(side * r * 0.88, -r * 0.86, side * r * 0.92, r * 0.35, 0, r * 0.92);
+      ctx.lineTo(0, -r * 0.92);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Mask eye slit
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#020617";
+      ctx.strokeStyle = hexToRgba(accent, 0.7);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(side * r * 0.32, -r * 0.12, r * 0.16, r * 0.075, side * -0.15, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function drawSplitCompare(ctx, cx, cy, w, h, opts) {
+    const o = opts || {};
+    const leftTitle = String(o.leftTitle || "SURFACE").toUpperCase();
+    const rightTitle = String(o.rightTitle || "REALITY").toUpperCase();
+    const leftBody = String(o.leftBody || o.leftSub || o.leftText || "");
+    const rightBody = String(o.rightBody || o.rightSub || o.rightText || "");
+    const leftColor = o.leftColor || "#38bdf8";
+    const rightColor = o.rightColor || "#f43f5e";
+    const reveal = clamp01(o.reveal == null ? 1 : o.reveal);
+
+    const gap = 16;
+    const colW = (w - gap) * 0.5;
+    const x0 = cx - w * 0.5;
+    const y0 = cy - h * 0.5;
+
+    ctx.save();
+    const cols = [
+      { x: x0, title: leftTitle, body: leftBody, col: leftColor, a: 1 },
+      { x: x0 + colW + gap, title: rightTitle, body: rightBody, col: rightColor, a: reveal },
+    ];
+    for (const c of cols) {
+      ctx.save();
+      ctx.globalAlpha *= c.a;
+      ctx.fillStyle = "rgba(15,23,42,0.88)";
+      ctx.strokeStyle = hexToRgba(c.col, 0.75);
+      ctx.lineWidth = 2.6;
+      ctx.shadowColor = hexToRgba(c.col, 0.28);
+      ctx.shadowBlur = 18;
+      roundRectPath(ctx, c.x, y0, colW, h, 20);
+      ctx.fill(); ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      ctx.fillStyle = c.col;
+      roundRectPath(ctx, c.x + 20, y0 + 14, colW - 40, 5, 3);
+      ctx.fill();
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = c.col;
+      ctx.font = "900 20px 'Noto Sans', 'DejaVu Sans', sans-serif";
+      ctx.fillText(c.title, c.x + colW * 0.5, y0 + 50);
+
+      ctx.fillStyle = "#f1f5f9";
+      ctx.font = "700 21px 'Noto Sans', 'DejaVu Sans', sans-serif";
+      const lines = wrapText(ctx, c.body, colW - 34);
+      const startY = y0 + h * 0.56 - ((lines.length - 1) * 28) * 0.5;
+      for (let i = 0; i < lines.length; i++) {
+        ctx.fillText(lines[i], c.x + colW * 0.5, startY + i * 28);
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function drawStatGauge(ctx, cx, cy, r, opts) {
+    const o = opts || {};
+    const accent = o.accent || "#38bdf8";
+    const numVal = typeof o.value === "number" ? o.value : null;
+    const maxVal = Number(o.max || 100) || 100;
+    const progress = clamp01(o.progress != null ? o.progress : (numVal != null ? numVal / maxVal : 0.75));
+    const suffix = o.suffix != null ? String(o.suffix) : "";
+    const valueText = o.value != null ? `${o.value}${suffix}` : `${Math.round(progress * 100)}%`;
+    const label = String(o.label || "").toUpperCase();
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.strokeStyle = "rgba(148,163,184,0.18)";
+    ctx.lineWidth = 14;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 14;
+    ctx.lineCap = "round";
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 20;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, -Math.PI * 0.5, -Math.PI * 0.5 + progress * Math.PI * 2);
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "900 46px 'Noto Sans', 'DejaVu Sans', sans-serif";
+    ctx.fillText(valueText, 0, label ? -10 : 2);
+    if (label) {
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "800 17px 'Noto Sans', 'DejaVu Sans', sans-serif";
+      ctx.fillText(label, 0, 28);
+    }
+    ctx.restore();
+  }
+
+  function drawThoughtCloud(ctx, cx, cy, w, h, opts) {
+    const o = opts || {};
+    const t = o.t || 0;
+    const accent = o.accent || "#a855f7";
+    const text = String(o.text || "");
+    const bob = Math.sin(t * 2.2) * 5;
+
+    ctx.save();
+    ctx.translate(cx, cy + bob);
+    ctx.fillStyle = "rgba(15,23,42,0.88)";
+    ctx.strokeStyle = hexToRgba(accent, 0.8);
+    ctx.lineWidth = 2.8;
+    ctx.shadowColor = hexToRgba(accent, 0.35);
+    ctx.shadowBlur = 20;
+    roundRectPath(ctx, -w * 0.5, -h * 0.5, w, h, h * 0.42);
+    ctx.fill(); ctx.stroke();
+
+    // Thought trail bubbles below cloud
+    ctx.shadowBlur = 0;
+    ctx.beginPath(); ctx.arc(-w * 0.16, h * 0.64, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(-w * 0.25, h * 0.82, 6.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "700 23px 'Noto Sans', 'DejaVu Sans', sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const lines = wrapText(ctx, text, w - 52);
+    const topY = -((lines.length - 1) * 28) * 0.5;
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], 0, topY + i * 28);
+    }
+    ctx.restore();
+  }
+
+  // Wrap every draw* helper in defensive ctx.save()/ctx.restore() so AI scenes never leak canvas state!
+  function safeWrap(fn) {
+    return function (ctx) {
+      if (ctx && typeof ctx.save === "function") {
+        ctx.save();
+        try {
+          return fn.apply(null, arguments);
+        } finally {
+          ctx.restore();
+        }
+      }
+      return fn.apply(null, arguments);
+    };
+  }
+
   window.CinemaKit = {
     W, H,
     clamp, clamp01, lerp,
     easeOutCubic, easeInOutCubic, easeOutBack, spring,
     hexToRgba, mixHex, roundRectPath, wrapText,
-    drawBackdrop, drawVignette, withCamera,
-    drawPerson, drawBrain, drawEye, drawPhoneChat,
-    drawCard, drawOpticalTarget, drawClock, drawECG,
-    drawNetwork, drawRipples,
-    drawTopBadge, drawBigHeadline, drawProgressBar, drawKineticCaptions,
+    drawBackdrop: safeWrap(drawBackdrop),
+    drawVignette: safeWrap(drawVignette),
+    withCamera,
+    drawPerson: safeWrap(drawPerson),
+    drawBrain: safeWrap(drawBrain),
+    drawEye: safeWrap(drawEye),
+    drawPhoneChat: safeWrap(drawPhoneChat),
+    drawCard: safeWrap(drawCard),
+    drawOpticalTarget: safeWrap(drawOpticalTarget),
+    drawClock: safeWrap(drawClock),
+    drawECG: safeWrap(drawECG),
+    drawNetwork: safeWrap(drawNetwork),
+    drawRipples: safeWrap(drawRipples),
+    drawFaceScan: safeWrap(drawFaceScan),
+    drawHeart: safeWrap(drawHeart),
+    drawMask: safeWrap(drawMask),
+    drawSplitCompare: safeWrap(drawSplitCompare),
+    drawStatGauge: safeWrap(drawStatGauge),
+    drawThoughtCloud: safeWrap(drawThoughtCloud),
+    drawTopBadge: safeWrap(drawTopBadge),
+    drawBigHeadline: safeWrap(drawBigHeadline),
+    drawProgressBar: safeWrap(drawProgressBar),
+    drawKineticCaptions: safeWrap(drawKineticCaptions),
   };
 })();
+

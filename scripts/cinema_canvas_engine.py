@@ -74,12 +74,18 @@ CINEMA_KIT_CHEATSHEET = """EXACT `kit` (`window.CinemaKit`) API AVAILABLE INSIDE
   * `kit.drawECG(ctx, x, y, w, h, { t, accent, bpm })`
   * `kit.drawNetwork(ctx, nodes, edges, { t, accent, hotColor })` — `nodes: [{x,y,r,color,label}]`, `edges: [[i,j,isHot]]`
   * `kit.drawRipples(ctx, cx, cy, t, accent, count, maxR)`
+  * `kit.drawFaceScan(ctx, cx, cy, r, { t, accent, hotColor, smile, eyeTwitch, scanLine, targetEye: 'left'|'right'|'' })` — biometric face silhouette w/ laser scan & eyelid micro-twitch!
+  * `kit.drawHeart(ctx, cx, cy, r, { t, accent, cracked: 0..1, shield: 0..1 })` — pulsing emotional heart w/ fracture line or defensive shield!
+  * `kit.drawMask(ctx, cx, cy, r, { t, accent, hotColor, split: 0..1 })` — editorial duality mask splitting apart to reveal glowing shadow eyes!
+  * `kit.drawSplitCompare(ctx, cx, cy, w, h, { leftTitle, rightTitle, leftBody, rightBody, leftColor, rightColor, reveal: 0..1 })` — crisp side-by-side contrast cards ("SURFACE vs REALITY")!
+  * `kit.drawStatGauge(ctx, cx, cy, r, { accent, progress: 0..1, value, label })` — circular neon stat ring!
+  * `kit.drawThoughtCloud(ctx, cx, cy, w, h, { t, accent, text })` — floating inner-monologue thought bubble!
 - HUD & Word-Synced Kinetic Captions (ALWAYS CALL AT END OF FRAME, OUTSIDE `withCamera`):
   * `kit.drawTopBadge(ctx, data.badge, data.accent, 1.0)` (sits at `y = 74..112`)
   * `kit.drawBigHeadline(ctx, text, cy, { accent, size, alpha })` (great for punchy visual stamps or 0-1.5s hook emphasis at `y = 215` or final reveal card)
   * `kit.drawKineticCaptions(ctx, data.words, t, { accent: data.accent, hotColor: data.hotColor, y: 978, emphasisWords })` (word-by-word glowing karaoke captions in safe zone!)
   * `kit.drawProgressBar(ctx, t, duration, data.accent)`
-- You ALSO have the full standard HTML5 2D Canvas API (`ctx.beginPath`, `ctx.createRadialGradient`, `ctx.shadowBlur`, custom vector art, arrows, charts, silhouettes, particles, geometric illusions) — combine `kit` primitives + custom Canvas art freely!
+- IMPORTANT: Only call exact `kit.*` methods listed above (every `kit.draw*` auto-wraps `ctx.save/restore`). You ALSO have the full standard HTML5 2D Canvas API (`ctx.beginPath`, `ctx.createRadialGradient`, `ctx.shadowBlur`, custom vector art, arrows, charts, silhouettes, particles, geometric illusions) — combine `kit` primitives + custom Canvas art freely!
 """
 
 
