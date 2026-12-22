@@ -333,8 +333,8 @@ def synthesize_voiceover(
     mono = _decode_to_mono_f32(out_voice_mp3, SAMPLE_RATE)
     lead_sec, end_sec = _trim_silence_bounds(mono, SAMPLE_RATE)
 
-    # Shift timestamps cleanly so narration starts right at t = 0.08s (instant scroll-stop audio!)
-    lead_shift = max(0.0, lead_sec - 0.08)
+    # Shift timestamps cleanly so narration starts right at t = 0.05s (instant scroll-stop audio!)
+    lead_shift = max(0.0, lead_sec - 0.05)
     start_sample = int(round(lead_shift * SAMPLE_RATE))
     trimmed = mono[start_sample:] if start_sample < mono.size else mono
     raw_dur = float(trimmed.size) / float(SAMPLE_RATE)
@@ -562,7 +562,8 @@ def build_mastered_soundtrack(
         t_end = float(beat.get("end_sec", t_start + 2.0))
         cue = str(beat.get("sfx") or "").lower()
         if idx == 0:
-            _add_sfx_sub_drop(sfx_l, sfx_r, 0.02, amp=0.28, dur=0.65)
+            _add_sfx_sub_drop(sfx_l, sfx_r, 0.01, amp=0.32, dur=0.62)
+            _add_sfx_whoosh(sfx_l, sfx_r, 0.01, rng, amp=0.13, dur=0.26)
         elif "boom" in cue or "drop" in cue or "impact" in cue or "twist" in cue:
             _add_sfx_sub_drop(sfx_l, sfx_r, t_start, amp=0.30, dur=0.72)
             _add_sfx_whoosh(sfx_l, sfx_r, max(0.0, t_start - 0.14), rng, amp=0.14)

@@ -449,37 +449,119 @@ def call_gemini(prompt, max_retries_per_model, timeout, use_search):
     raise RuntimeError(f"Gemini failed across all {len(models)} models ({total_tries} total tries); last: {last}")
 
 
+_GENERIC_CONCEPT_STOP = {
+    "the", "and", "for", "with", "that", "this", "from", "into", "your", "you", "why", "how",
+    "what", "who", "when", "just", "about", "someone", "people", "person", "they", "their",
+    "them", "really", "actually", "never", "ever", "exact", "makes", "make", "proves", "prove",
+    "reveals", "reveal", "trap", "traps", "secret", "secrets", "hidden", "illusion", "paradox",
+    "effect", "syndrome", "psychology", "psychological", "brain", "mind", "human", "behavior",
+    "behaviour", "social", "dynamic", "dynamics", "short", "shorts", "reels", "video", "loop",
+    "asmr", "satisfying", "physics", "harmonic", "wave", "second", "seconds", "cost", "life",
+    "face", "real", "true", "thing", "things", "way", "does", "dont", "cant", "will", "have",
+    "been", "being", "than", "then", "when", "here", "there", "only", "every", "most", "more",
+}
+
+
+def _stem_word(w):
+    if len(w) > 5 and w.endswith("ing"):
+        return w[:-3]
+    if len(w) > 4 and w.endswith("ed"):
+        return w[:-2]
+    if len(w) > 4 and w.endswith("es"):
+        return w[:-2]
+    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]
+    return w
+
+
 def _concept_tokens(text):
     words = re.sub(r"[^a-z0-9\s]", " ", str(text or "").lower()).split()
-    drop = {"the", "and", "for", "with", "loop", "asmr", "satisfying", "physics", "harmonic", "wave", "shorts", "reels", "video"}
-    return set(w for w in words if len(w) > 2 and w not in drop)
+    out = set()
+    for w in words:
+        if w in _GENERIC_CONCEPT_STOP:
+            continue
+        if len(w) <= 1:
+            continue
+        if len(w) == 2 and w not in {"ai", "iq", "eq", "ad", "vr"}:
+            continue
+        st = _stem_word(w)
+        if st not in _GENERIC_CONCEPT_STOP and len(st) >= 2:
+            out.add(st)
+    return out
 
 
-def _filter_novel_prompts(prompts, existing_titles):
-    """Drops or flags prompts that have >= 50% token overlap with any prior or sibling concept."""
-    seen_sets = [_concept_tokens(t) for t in existing_titles if t]
-    out = []
+def _slug_stem(pid):
+    s = re.sub(r"[^a-z0-9]+", "-", str(pid or "").lower()).strip("-")
+    s = re.sub(r"^(?:vid|pair1|p1)-", "", s)
+    s = re.sub(r"-(?:20\d{6}(?:_\d{4})?|\d{1,3}s)$", "", s)
+    return s.strip("-")
+
+
+def _record_signature(rec):
+    if isinstance(rec, str):
+        return {
+            "slug": "",
+            "title_toks": _concept_tokens(rec),
+            "full_toks": _concept_tokens(rec),
+            "label": rec,
+        }
+    pid = rec.get("prompt_id") or rec.get("video_id") or ""
+    title = f"{rec.get('concept_title') or rec.get('title') or ''} {rec.get('yt_title') or ''}"
+    hook = str(rec.get("hook_line") or (rec.get("visual_direction") or {}).get("visual_arc") or "")[:160]
+    slug = _slug_stem(pid)
+    t_toks = _concept_tokens(f"{slug.replace('-', ' ')} {title}")
+    f_toks = t_toks | _concept_tokens(hook)
+    return {"slug": slug, "title_toks": t_toks, "full_toks": f_toks, "label": str(rec.get("concept_title") or pid)}
+
+
+def _is_semantic_duplicate(cur_sig, prev_sig):
+    # 1. Exact or prefix slug-stem collision (e.g. the-phantom-vibration-syndrome vs -26s)
+    if cur_sig["slug"] and prev_sig["slug"]:
+        if cur_sig["slug"] == prev_sig["slug"]:
+            return True, f"slug match ({cur_sig['slug']})"
+        if len(cur_sig["slug"]) >= 12 and len(prev_sig["slug"]) >= 12:
+            if cur_sig["slug"] in prev_sig["slug"] or prev_sig["slug"] in cur_sig["slug"]:
+                return True, f"slug substring ({cur_sig['slug']} ~ {prev_sig['slug']})"
+    # 2. Title + slug token overlap coefficient (inter / min(|A|, |B|))
+    ta, tb = cur_sig["title_toks"], prev_sig["title_toks"]
+    if ta and tb:
+        t_inter = ta & tb
+        t_min = min(len(ta), len(tb))
+        if len(t_inter) >= 2 and (len(t_inter) / float(t_min)) >= 0.45:
+            return True, f"title overlap {sorted(t_inter)} ({len(t_inter)}/{t_min})"
+    # 3. Full concept (slug + title + hook) overlap coefficient
+    fa, fb = cur_sig["full_toks"], prev_sig["full_toks"]
+    if fa and fb:
+        f_inter = fa & fb
+        f_min = min(len(fa), len(fb))
+        if len(f_inter) >= 3 and (len(f_inter) / float(f_min)) >= 0.45:
+            return True, f"concept overlap {sorted(f_inter)} ({len(f_inter)}/{f_min})"
+        if len(f_inter) >= 4:
+            return True, f"4+ shared topic tokens {sorted(f_inter)}"
+    return False, ""
+
+
+def _filter_novel_prompts(prompts, existing_records):
+    """Filters out prompts that recycle any prior or sibling Pair 1 topic via Overlap-Coefficient & slug-stem matching."""
+    seen_sigs = [_record_signature(r) for r in (existing_records or []) if r]
+    out, rejected = [], []
     for p in prompts or []:
         if not isinstance(p, dict) or not p.get("concept_title"):
             continue
-        title = str(p.get("concept_title", ""))
-        scene = str(p.get("hook_line") or (p.get("visual_direction") or {}).get("visual_arc") or (p.get("visual_spec") or {}).get("scene_concept") or "")[:140]
-        cur = _concept_tokens(f"{title} {scene}")
-        dup = False
-        for prev in seen_sets:
-            if not prev or not cur:
-                continue
-            inter = len(cur & prev)
-            union = len(cur | prev)
-            if union and (inter / union) >= 0.45:
-                dup = True
+        cur_sig = _record_signature(p)
+        dup_reason = ""
+        for prev in seen_sigs:
+            is_dup, why = _is_semantic_duplicate(cur_sig, prev)
+            if is_dup:
+                dup_reason = f"{why} vs '{prev['label']}'"
                 break
-        if dup:
-            log(f"[TrendAnalyzer] Filtered out near-duplicate concept: '{title}'")
+        if dup_reason:
+            log(f"[TrendAnalyzer] Filtered duplicate concept '{p.get('concept_title')}': {dup_reason}")
+            rejected.append(f"{p.get('concept_title')} ({dup_reason})")
             continue
-        seen_sets.append(cur)
+        seen_sigs.append(cur_sig)
         out.append(p)
-    return out
+    return out, rejected
 
 
 def _post_callback(worker, secret, payload):
@@ -533,10 +615,29 @@ def main():
 
     prev_q = (brain.get("prompt_queues") or {}).get(a.channel_pair, [])
     prev_sr = (brain.get("store_room") or {}).get(a.channel_pair, [])
-    recent_titles = list(dict.fromkeys(
-        [p.get("concept_title", "") for p in prev_q[-40:] if isinstance(p, dict) and p.get("concept_title")]
-        + [v.get("concept_title", "") for v in prev_sr[-40:] if isinstance(v, dict) and v.get("concept_title")]
-    ))
+    existing_records = []
+    seen_rec_keys = set()
+    for rec in list(prev_q[-60:]) + list(prev_sr[-60:]):
+        if not isinstance(rec, dict):
+            continue
+        ct = str(rec.get("concept_title") or rec.get("title") or "").strip()
+        pid = str(rec.get("prompt_id") or rec.get("video_id") or "").strip()
+        key = (pid.lower(), ct.lower())
+        if not (ct or pid) or key in seen_rec_keys:
+            continue
+        seen_rec_keys.add(key)
+        existing_records.append({
+            "prompt_id": pid,
+            "concept_title": ct,
+            "yt_title": str(rec.get("yt_title") or "")[:90],
+            "pillar": str(rec.get("pillar") or ""),
+            "hook_line": str(rec.get("hook_line") or "")[:140],
+        })
+    recent_titles = [
+        f"{r['concept_title']} [id={r['prompt_id']}]" + (f" — hook: {r['hook_line'][:80]}" if r.get("hook_line") else "")
+        for r in existing_records[-45:]
+        if r.get("concept_title")
+    ]
     raw_pair_ins = (brain.get("latest_insights") or {}).get(a.channel_pair) or {}
     learn = raw_pair_ins.get("strategic_analysis") or {}
     perf_summary = {
@@ -564,23 +665,23 @@ LIVE INSTAGRAM REELS SIGNALS: {json.dumps(ig[:10], ensure_ascii=False)[:2000] if
 SEARCH AUTOCOMPLETE (what people search right now): {json.dumps(auto, ensure_ascii=False)[:900]}
 WEB/NEWS/REDDIT TRENDS: {json.dumps(web[:15], ensure_ascii=False)[:1800]}
 BRAIN CONTEXT: {str(brain.get("consciousness", ""))[:1000]}
-ALL PAST CONCEPTS (ZERO REPETITION — NEVER REPEAT ANY TOPIC, ANGLE, OR HOOK):
+ALL PAST CONCEPTS (HARD ZERO-REPETITION BAN — DO NOT RECYCLE ANY PHENOMENON, BIAS, HOOK, OR REWORDED VERSION OF THESE!):
 {json.dumps(recent_titles, ensure_ascii=False)}
 
 WHAT OUR BRAND-NEW PAIR 1 STUDIO ENGINE CAN PRODUCE (720x1280 @ 60 FPS EDITORIAL CINEMA):
 - **Studio Neural Voiceover (`edge-tts`) + Word-Synced Glowing Karaoke Captions**: Exact millisecond word sync using voices: `andrew` (warm hypnotic male), `brian` (deep calm documentary), `christopher` (dark noir intense), `steffan` (crisp investigative), `ava` (velvet intelligent female), `emma` (late-night reflective female), `ryan` (sharp British authority), `william` (punchy storyteller).
 - **48 kHz Stereo Cinema Sound Design**: Atmospheric dark-ambient score (`dark_cinematic`, `hypnotic_pulse`, `tension_thriller`, `warm_reflective`, `neon_mystery`, `focus_tick`) + beat-synced Foley SFX (`sub_drop`, `whoosh`, `heartbeat`, `riser`, `tick`, `chime`, `boom`).
-- **Bespoke 60 FPS Vector Motion Graphics (`CinemaKit` HTML5 Canvas)**: Expressive Kurzgesagt-meets-Dan-Koe noir silhouettes/characters (`drawPerson`), dark-mode animated smartphone chats (`drawPhoneChat`), glowing neural brains with firing synapses (`drawBrain`), hypnotic tracking eyes (`drawEye`), live optical/fixation brain tests (`drawOpticalTarget`), ECG heartbeats (`drawECG`), countdown clocks (`drawClock`), social network graphs (`drawNetwork`), frosted editorial stat/reveal cards (`drawCard`), spotlights, and custom Canvas vector animations!
+- **Bespoke 60 FPS Vector Motion Graphics (`CinemaKit v2` HTML5 Canvas)**: Expressive Kurzgesagt-meets-Dan-Koe noir silhouettes/characters (`drawPerson`), dark-mode animated smartphone chats (`drawPhoneChat`), glowing neural brains with firing synapses (`drawBrain`), hypnotic tracking eyes (`drawEye`), biometric face scan (`drawFaceScan`), splitting duality mask (`drawMask`), pulsing anatomical heart (`drawHeart`), side-by-side comparison cards (`drawSplitCompare`), radial stat gauges (`drawStatGauge`), floating thought clouds (`drawThoughtCloud`), live optical/fixation brain tests (`drawOpticalTarget`), ECG heartbeats (`drawECG`), countdown clocks (`drawClock`), social network graphs (`drawNetwork`), frosted editorial stat/reveal cards (`drawCard`), spotlights, and custom Canvas vector animations!
 
 VIRAL 10M-VIEW CREATIVE RULES (ZERO HARDCODING — THINK LIKE AN ELITE HUMAN CREATOR!):
 1. **ZERO BOUNCING BALLS / ZERO SILENT PHYSICS LOOPS**: Pair 1 permanently pivoted away from silent physics loops! Every episode is a **voice-narrated, high-emotion, personally relatable Human Mind / Dark Psychology / Hidden Social Dynamics / Neuroscience / Interactive Perception Experiment** Short!
 2. **0.5-SECOND PERSONAL GUT-PUNCH HOOK**: Speak directly to `"you"` in Sentence 1 with something the viewer secretly experiences or MUST test right now — zero textbook intros, zero `"In this video..."`, zero generic filler!
 3. **TIGHT 4–5 BEAT STORY ARC (58–82 WORDS TOTAL → ~22–32 SECONDS)**:
    - Beat 0 (`hook`): Shocking personal observation or live 5-second perception test setup (10–15 words).
-   - Beat 1 (`escalation`): Real-world everyday proof (e.g., a text left on `"Seen"`, a 3-second pause in conversation, a late-night habit, or the live visual test unfolding) (14–18 words).
+   - Beat 1 (`escalation`): Real-world everyday proof (e.g., a text left on `"Seen"`, a sudden social test, a late-night memory glitch, or the live visual test unfolding) (14–18 words).
    - Beat 2 (`mechanism`): The hidden neuroscience / psychological effect / named bias that explains WHY it happens (15–20 words).
    - Beat 3 (`twist` / `payoff`): The unforgettable plot-twist mirror + **SEAMLESS NARRATIVE LOOP BRIDGE** whose final 4–6 words flow grammatically straight back into Beat 0's first words (driving 115%+ AVP rewatches!).
-4. **DIVERSE ANGLES ACROSS THIS BATCH**: Every blueprint in this batch MUST explore a completely different sub-pillar (e.g., 1 dark psychology / social defense, 1 neuroscience of everyday habits/mind, 1 live interactive optical/perception or body-language decoder — freely chosen from live Trends + Insights!).
+4. **DIVERSE ANGLES ACROSS THIS BATCH**: Every blueprint in this batch MUST explore a completely different, NEVER-BEFORE-COVERED phenomenon across distinct sub-pillars (e.g., behavioral economics, memory distortion, optical/auditory perception test, sleep/dream neuroscience, game theory, conformity bias, persuasion tactics — freely chosen from live Trends + Insights!).
 5. **PLATFORM-NATIVE PACKAGING (DRIVES REAL COMMENTS & SHARES!)**:
    - `yt_title`: punchy human curiosity/personal title <=78 chars, 0–1 emoji, ending with `#Shorts` (NEVER clinical jargon!).
    - `caption` (Instagram Reels): MUST open on Line 1 (<75 chars) with a sharp personal question or challenge tailored to THIS episode (e.g., `"Be honest — have you ever caught yourself doing this? 👇"` or `"Did the rings vanish for you or did your brain fight it?"`) — strictly ZERO `#Shorts` and ZERO `"brain reset"` spam!
@@ -618,14 +719,46 @@ Return ONLY one valid JSON object matching this exact schema:
         })
         sys.exit(1)
 
-    filtered = _filter_novel_prompts(analysis.get("content_prompts") or [], recent_titles)
-    if filtered:
-        analysis["content_prompts"] = filtered
+    filtered, rejected = _filter_novel_prompts(analysis.get("content_prompts") or [], existing_records)
+    min_needed = min(2, count)
+    if len(filtered) < min_needed:
+        log(f"[TrendAnalyzer] Only {len(filtered)}/{count} novel blueprint(s) survived uniqueness firewall (rejected {len(rejected)}). Auto-reprompting once for 100% untouched phenomena...")
+        retry_prompt = (
+            prompt
+            + "\n\nCRITICAL REJECTION NOTICE — YOUR PREVIOUS DRAFT RECYCLED ALREADY-PRODUCED EPISODES:\n"
+            + json.dumps(rejected, ensure_ascii=False)
+            + f"\nYou MUST invent {count} COMPLETELY UNTOUCHED psychological/neuroscience/behavioral/perception phenomena with ZERO overlap with any title, hook, or phenomenon in ALL PAST CONCEPTS or the rejected list above!"
+        )
+        try:
+            retry_analysis = call_gemini(retry_prompt, max_retries_per_model=1, timeout=180, use_search=False)
+            retry_filtered, retry_rejected = _filter_novel_prompts(
+                retry_analysis.get("content_prompts") or [],
+                existing_records + filtered,
+            )
+            log(f"[TrendAnalyzer] Auto-reprompt yielded {len(retry_filtered)} fresh blueprint(s) (rejected {len(retry_rejected)}).")
+            filtered = (filtered + retry_filtered)[:count]
+            if retry_analysis.get("trend_summary") and retry_filtered:
+                analysis["trend_summary"] = retry_analysis["trend_summary"]
+        except Exception as re_err:
+            log(f"[TrendAnalyzer] Auto-reprompt error: {re_err}")
+
+    if not filtered:
+        err_msg = f"Uniqueness firewall rejected all generated blueprints as duplicates: {'; '.join(rejected[:4])}"
+        log(f"[TrendAnalyzer] FAILED: {err_msg}")
+        _post_callback(worker, secret, {
+            "hand": "trend_analyzer_failed",
+            "channel_pair": a.channel_pair,
+            "niche": a.niche,
+            "data": {"error": err_msg[:300], "signal_counts": counts},
+        })
+        sys.exit(1)
+
+    analysis["content_prompts"] = filtered
     analysis.update({"status": "ok", "generated_at_utc": datetime.now(timezone.utc).isoformat(),
                      "signal_counts": counts, "signals": signals})
     with open(OUT, "w", encoding="utf-8") as fh:
         json.dump(analysis, fh, indent=2, ensure_ascii=False)
-    log(f"[TrendAnalyzer] {len(analysis['content_prompts'])} novel blueprints generated.")
+    log(f"[TrendAnalyzer] {len(analysis['content_prompts'])} genuinely novel blueprint(s) generated.")
 
     _post_callback(worker, secret, {
         "hand": "trend_analyzer",

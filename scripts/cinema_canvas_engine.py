@@ -200,7 +200,7 @@ def preflight_render_keyframes(
     html = build_stage_html(scene_js, episode_data)
     dur = float(episode_data["duration_sec"])
     stamps = [
-        min(dur * 0.95, 0.25),
+        0.0,
         dur * 0.18,
         dur * 0.38,
         dur * 0.58,
@@ -242,7 +242,7 @@ def preflight_render_keyframes(
             arrays.append(np.asarray(img, dtype=np.float32))
         browser.close()
 
-    # Check visual contrast & inter-beat motion
+    # Check visual contrast & inter-beat motion (including exact Frame 0 cover thumb-stop!)
     lumas = [float(a.mean()) for a in arrays]
     stds = [float(a.std()) for a in arrays]
     diffs = [float(np.abs(arrays[i + 1] - arrays[i]).mean()) for i in range(len(arrays) - 1)]
@@ -250,6 +250,8 @@ def preflight_render_keyframes(
     max_diff = max(diffs) if diffs else 0.0
     avg_diff = sum(diffs) / max(1, len(diffs))
 
+    if stds[0] < 16.0:
+        raise RuntimeError(f"Visual QA failed: Frame 0 (t=0.0s cover) is too dim/blank (std0={stds[0]:.1f}) — render hero centerpiece & headline at full alpha=1.0 immediately at t=0.0s!")
     if min_std < 12.0:
         raise RuntimeError(f"Visual QA failed: flat/blank keyframe detected (min_std={min_std:.1f}, lumas={[round(x,1) for x in lumas]})")
     if max_diff < 3.5 or avg_diff < 2.2:
@@ -283,11 +285,12 @@ def _vision_art_director_check(engine: Any, pngs: list[bytes], episode_data: dic
         return True, "vision_skipped_no_engine"
     try:
         sheet_b64 = _make_contact_sheet_b64(pngs)
-        prompt = f"""You are a ruthless Viral Short-Form Art Director reviewing 4 rendered keyframes (top-left=0.25s hook, top-right=mid-early, bottom-left=climax, bottom-right=finale) of a 720x1280 vertical YouTube Short titled "{episode_data.get('title', '')}".
+        prompt = f"""You are a ruthless Viral Short-Form Art Director reviewing 4 rendered keyframes (top-left=Frame 0 / t=0.0s feed cover hook, top-right=mid-early, bottom-left=climax, bottom-right=finale) of a 720x1280 vertical YouTube Short titled "{episode_data.get('title', '')}".
 Check strictly for:
-1. Are the visuals clean, expressive, high-contrast, editorial motion graphics (NOT blank, NOT clipped off-screen, NOT messy overlapping text)?
-2. Are the bottom kinetic captions clearly readable in the safe zone without colliding with central illustrations?
-3. Do the 4 frames clearly progress visually across the story instead of looking identical?
+1. Does Frame 0 (top-left, t=0.0s) ALREADY display a bold, bright, scroll-stopping focal visual (NOT blank, NOT faded out from black)?
+2. Are all visuals clean, expressive, high-contrast editorial motion graphics (NOT clipped off-screen, NOT messy overlapping text)?
+3. Are the bottom kinetic captions clearly readable in the safe zone without colliding with central illustrations?
+4. Do the 4 frames clearly progress visually across the story instead of looking identical?
 
 Reply ONLY valid JSON:
 {{"verdict": "PASS" or "FIX", "critique": "1 concise sentence explaining exact visual issue to fix if FIX, or what looks strong if PASS"}}"""
@@ -353,8 +356,9 @@ CHANNEL INSIGHTS & RULES:
 {CINEMA_KIT_CHEATSHEET}
 
 NON-NEGOTIABLE CINEMA DIRECTIVES (HOW THIS HITS 1M+ VIEWS):
-1. **ZERO STATIC FRAMES — SILKY 60 FPS LIFE**: Every single frame must breathe, drift, pulse, zoom gently (`kit.withCamera`), and animate smoothly at 60 FPS. Use smooth cross-fades (`0.25s`) between consecutive beats so scene transitions feel like After Effects!
-2. **LITERAL VISUAL STORYTELLING PER BEAT**: Do NOT reuse the same visual across beats! Every beat in `data.beats` MUST render a bespoke visual scene matching its exact `visual_cue` & spoken idea (e.g., Beat 0 = hypnotic tracking eye or isolated figure in spotlight; Beat 1 = dark-mode `drawPhoneChat` with `"Seen"` receipt or social circle drifting apart; Beat 2 = glowing `drawBrain` firing hot amygdala sparks or animated `drawNetwork` / `drawECG` / `drawOpticalTarget` / `drawClock`; Final Beat = punchy visual mirror + `drawCard` showing the core takeaway / interactive reveal!).
+0. **INSTANT FRAME-0 SCROLL-STOP HOOK (`t = 0.0s` — ZERO FADE-IN FROM BLACK!)**: Frame 0 (`t = 0.0s`) doubles as the Instagram Reels feed thumbnail AND the YouTube Shorts first impression! Beat 0's hero centerpiece (`drawFaceScan`, `drawEye`, `drawMask`, `drawHeart`, `drawBrain`, `drawSplitCompare`, etc.) AND a punchy 2-4 word curiosity visual anchor (`drawBigHeadline` or `drawCard`) MUST render at **FULL OPACITY (`alpha = 1.0`, scale >= 0.92)** AT `t = 0.0s` — NEVER fade Beat 0 in from `0`!
+1. **ZERO STATIC FRAMES — SILKY 60 FPS LIFE**: Every single frame must breathe, drift, pulse, zoom gently (`kit.withCamera`), and animate smoothly at 60 FPS. Use crisp cross-fades (`0.22s`) ONLY between Beat 0->1->2->3 (never at `t = 0.0s`) so scene transitions feel like After Effects!
+2. **LITERAL VISUAL STORYTELLING PER BEAT**: Do NOT reuse the same visual across beats! Every beat in `data.beats` MUST render a bespoke visual scene matching its exact `visual_cue` & spoken idea (e.g., Beat 0 = hypnotic tracking eye, `drawFaceScan`, `drawMask`, or isolated figure in spotlight; Beat 1 = dark-mode `drawPhoneChat` with `"Seen"` receipt, `drawSplitCompare`, or social circle drifting apart; Beat 2 = glowing `drawBrain` firing hot amygdala sparks, `drawHeart`, `drawStatGauge`, `drawThoughtCloud`, `drawNetwork`, `drawECG`, `drawOpticalTarget`, or `drawClock`; Final Beat = punchy visual mirror + `drawCard` showing the core takeaway / interactive reveal!).
 3. **STRICT SAFE-ZONE LAYOUT (ZERO COLLISIONS!)**:
    - Top badge: `kit.drawTopBadge(ctx, data.badge, data.accent, 1.0)` at `y = 74..112`.
    - Visual Theater Stage: Keep ALL figures, brains, phones, eyes, cards, and charts cleanly inside `y = 175 .. 835` and `x = 65 .. 655`.

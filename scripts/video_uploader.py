@@ -415,18 +415,25 @@ def refresh_youtube_access_token(yt_tok):
     return r.json().get("access_token")
 
 
-def upload_to_youtube_shorts(file_path, yt_tok, meta, privacy_status="public", category_id="24"):
+def upload_to_youtube_shorts(file_path, yt_tok, meta, privacy_status="public", category_id="24", channel_pair="pair1"):
     access_token = refresh_youtube_access_token(yt_tok)
     file_size = os.path.getsize(file_path)
 
+    is_pair1 = str(channel_pair or "pair1").strip().lower() == "pair1"
+    resolved_cat = "27" if (is_pair1 and str(category_id or "24") == "24") else str(category_id or "24")
+    snippet = {
+        "title": meta["yt_title"],
+        "description": meta["yt_description"],
+        "tags": meta["yt_tags"],
+        "categoryId": resolved_cat,
+    }
+    if is_pair1:
+        snippet["defaultLanguage"] = "en"
+        snippet["defaultAudioLanguage"] = "en"
+
     init_url = f"{URL_GOOGLE_API}/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
     body = {
-        "snippet": {
-            "title": meta["yt_title"],
-            "description": meta["yt_description"],
-            "tags": meta["yt_tags"],
-            "categoryId": str(category_id or "24"),
-        },
+        "snippet": snippet,
         "status": {
             "privacyStatus": privacy_status if privacy_status in ("public", "unlisted", "private") else "public",
             "selfDeclaredMadeForKids": False,
@@ -779,6 +786,7 @@ def main():
                         yt_tok=creds["yt_token"],
                         meta=meta,
                         privacy_status=args.privacy,
+                        channel_pair=args.channel_pair,
                     )
                     print(f"[Uploader] YouTube published: {results['youtube']['url']}", flush=True)
                 except Exception as yt_err:
