@@ -668,44 +668,49 @@ BRAIN CONTEXT: {str(brain.get("consciousness", ""))[:1000]}
 ALL PAST CONCEPTS (HARD ZERO-REPETITION BAN — DO NOT RECYCLE ANY PHENOMENON, BIAS, HOOK, OR REWORDED VERSION OF THESE!):
 {json.dumps(recent_titles, ensure_ascii=False)}
 
-WHAT OUR BRAND-NEW PAIR 1 STUDIO ENGINE CAN PRODUCE (720x1280 @ 60 FPS PHOTOREALISTIC AI CINEMA):
-- **CinemaFlux 60 FPS Photorealistic AI Cinema (`FLUX.1-schnell` + 60 FPS Ken Burns & Whip-Zoom Cuts)**: Every episode renders **6–8 bespoke photorealistic editorial cinema images** (A24 / Fincher / Kurzgesagt dark-cinema lighting, dramatic portraits, noir scenes, macro eyes, moody rain-lit streets, surreal brain/memory art) cutting rapidly every 2.5–3.5 seconds with smooth 60 FPS dolly-zooms, impact punches, flash/glitch transitions, atmospheric light bokeh, and bold Frame-0 thumb-stop hook banners!
-- **Authentic Interactive Optical Illusions** (when `pillar` is `interactive_mind_test`): Supports **real stationary Troxler fading** (steady un-animated feathered peripheral orbs — NEVER fake opacity fade!) AND **real Negative-to-Color Afterimage** illusions (mathematical chroma-inverted hero portrait + central fixation dot that flips to pure B&W so the viewer's own retina paints vivid full color!).
-- **Studio Neural Voiceover (`edge-tts`) + Word-Synced Bold Hormozi Kinetic Captions**: Crisp, high-retention pacing (`voice_rate: "+7%"`) with exact millisecond word sync using voices: `andrew` (warm hypnotic male), `brian` (deep calm documentary), `christopher` (dark noir intense), `steffan` (crisp investigative), `ava` (velvet intelligent female), `emma` (late-night reflective female), `ryan` (sharp British authority), `william` (punchy storyteller).
-- **48 kHz Stereo Cinema Sound Design**: Atmospheric dark-ambient score (`dark_cinematic`, `hypnotic_pulse`, `tension_thriller`, `warm_reflective`, `neon_mystery`, `focus_tick`) + beat-synced Foley SFX (`sub_drop`, `whoosh`, `heartbeat`, `riser`, `tick`, `chime`, `boom`).
+WHAT OUR PAIR 1 STUDIO ENGINE CAN PRODUCE (720x1280 @ 60 FPS PHOTOREALISTIC AI CINEMA + 6 LIVE PERCEPTUAL ENGINES):
+- **CinemaFlux 60 FPS Photorealistic AI Cinema (`FLUX.1-schnell` + 60 FPS Ken Burns, Cut-Synced Foley & Seamless Visual Loop)**: Renders **6–10 bespoke photorealistic editorial cinema images** (A24 / Fincher / Kurzgesagt dark-cinema lighting, dramatic portraits, noir scenes, macro eyes, moody rain-lit streets, surreal mystery art) cutting rapidly every 2.4–3.5 seconds with smooth 60 FPS dolly-zooms, impact punches, flash/glitch transitions, cut-synced Foley hits, Frame-0 thumb-stop hook banners, and a seamless end-to-start visual loop!
+- **6 Authentic Interactive 60 FPS Perceptual Mind-Test Modes** (when `pillar` is `interactive_mind_test` — zero fake fades, 100% real neuroscience on phone screens!):
+  1. `troxler`: Real stationary feathered peripheral orbs that vanish via Troxler's Fading while staring at the center dot.
+  2. `afterimage`: Real mathematical chroma-inverted negative portrait that flips to pure B&W so the viewer's own retina paints vivid full color.
+  3. `spiral_mae` (**Motion Aftereffect / Waterfall Illusion**): Real 60 FPS rotating spiral for ~12s snapping to a 100% STILL FLUX photo that visibly warps & breathes before their eyes!
+  4. `motion_induced_blindness`: 3 stationary bright yellow dots that vanish behind a rotating 60 FPS electric-blue cross grid in 5 seconds!
+  5. `blind_spot`: Calibrated left `+` cross / right glowing orb that physically disappears inside the viewer's optic disc!
+  6. `stroop_reflex`: Live rapid-fire mismatched color-word cognitive gauntlet ("SAY THE COLOR, NOT THE WORD!") synced to ticks so viewers stumble, replay & comment their score!
+- **Studio Neural Voiceover (`edge-tts`) + Word-Synced Bold Hormozi Kinetic Captions**: High-retention pacing (`+6%` to `+7%`) with exact millisecond word sync using voices: `andrew`, `brian`, `christopher`, `steffan`, `ava`, `emma`, `ryan`, `william`.
+- **48 kHz Stereo Cinema Sound Design**: Atmospheric dark-ambient score (`dark_cinematic`, `hypnotic_pulse`, `tension_thriller`, `warm_reflective`, `neon_mystery`, `focus_tick`) + beat- & cut-synced Foley SFX (`sub_drop`, `whoosh`, `heartbeat`, `riser`, `tick`, `chime`, `boom`).
 
 VIRAL 10M-VIEW CREATIVE RULES (ZERO HARDCODING — THINK LIKE AN ELITE HUMAN CREATOR!):
-1. **ZERO BOUNCING BALLS / ZERO SILENT PHYSICS LOOPS**: Pair 1 permanently pivoted away from silent physics loops! Every episode is a **voice-narrated, photorealistic cinema, personally relatable Human Mind / Dark Psychology / Hidden Social Dynamics / Neuroscience / Authentic Interactive Perception Test** Short!
-2. **0.5-SECOND PERSONAL GUT-PUNCH HOOK**: Speak directly to `"you"` in Sentence 1 with something the viewer secretly experiences or MUST test right now — zero textbook intros, zero `"In this video..."`, zero generic filler!
-3. **RAZOR-TIGHT 4-BEAT STORY ARC (48–66 WORDS TOTAL → ~18–24 SECONDS AT `+7%` PACE — BUILT FOR 110%+ RETENTION!)**:
-   - Beat 0 (`hook`): Shocking personal observation or instant optical/mind test challenge (9–13 words).
-   - Beat 1 (`escalation`): Vivid cinematic real-world scene or live test countdown (12–16 words).
-   - Beat 2 (`mechanism`): The hidden neuroscience / psychological effect / named bias that explains WHY (13–18 words).
-   - Beat 3 (`twist` / `payoff`): Unforgettable personal twist + **SEAMLESS NARRATIVE LOOP BRIDGE** whose final 4–6 words flow grammatically straight back into Beat 0's first words (driving 115%+ AVP rewatches!).
-4. **AUTHENTIC PERCEPTION RULE (ZERO FAKE ILLUSIONS!)**: If you create an `interactive_mind_test` (like Troxler fading or a negative afterimage), NEVER write a `visual_cue` that fakes the illusion by fading opacity or faking color shifts! Real human retinal adaptation happens when the stimulus stays rock-steady while the viewer stares at the center dot!
-5. **DIVERSE ANGLES ACROSS THIS BATCH**: Every blueprint in this batch MUST explore a completely different, NEVER-BEFORE-COVERED phenomenon across distinct sub-pillars (e.g., dark psychology, social power dynamics, negative-afterimage / perception test, memory distortion, sleep/dream neuroscience, behavioral economics, persuasion tactics — freely chosen from live Trends + Insights!).
-6. **PLATFORM-NATIVE PACKAGING (DRIVES REAL COMMENTS & SHARES!)**:
-   - `yt_title`: punchy human curiosity/personal title <=78 chars, 0–1 emoji, ending with `#Shorts` (NEVER clinical jargon!).
-   - `caption` (Instagram Reels): MUST open on Line 1 (<75 chars) with a sharp personal question or challenge tailored to THIS episode (e.g., `"Be honest — have you ever caught yourself doing this? 👇"` or `"Did you see full color on the black-and-white photo? 👀"`) — strictly ZERO `#Shorts` and ZERO `"brain reset"` spam!
+1. **ZERO BOUNCING BALLS / ZERO SILENT PHYSICS LOOPS**: Every Pair 1 episode is a voice-narrated, photorealistic CinemaFlux 60fps Short or authentic interactive mind test!
+2. **0.5-SECOND ACTION OR CURIOSITY GUT-PUNCH HOOK**: Open Sentence 1 either by commanding the viewer into an immediate live perceptual challenge (`"Stare at the center dot..."`, `"Say the color, not the word..."`) OR dropping an irresistible real-world curiosity open loop (`"In 1971, a psychologist locked 24 strangers in a basement and stopped after 6 days..."`) — ZERO textbook intros, ZERO `"In this video..."`, ZERO generic `"Secret Mind Trick"` filler!
+3. **TWO AUTONOMOUS VIRAL FORMATS (CHOOSE FREELY FROM LIVE INSIGHTS + TRENDS!)**:
+   - **Format A — Razor-Tight Interactive Brain Test / Mind Lab (`18–24s`, 48–66 words, `+7%` pace, 4 beats)**: Built for 115%+ AVP rewatches & immediate `"it worked!"` / score comments!
+   - **Format B — High-Curiosity True-Story / Mystery Micro-Documentary (`28–38s`, 78–105 words, `+6%` pace, 4–5 escalating beats)**: Real historical psychological mystery, mind-bending human experiment, or shocking behavioral twist with a relentless open loop every 3 seconds that keeps viewers glued until the final reveal!
+   - Both formats end on a **SEAMLESS NARRATIVE LOOP BRIDGE** (or unforgettable debate twist) driving rewatches and comments.
+4. **AUTHENTIC PERCEPTION RULE (ZERO FAKE ILLUSIONS!)**: Whenever creating an `interactive_mind_test`, match one of the 6 authentic modes above and NEVER fake opacity fades!
+5. **DIVERSE ANGLES ACROSS THIS BATCH**: Every blueprint in this batch MUST explore a completely different, NEVER-BEFORE-COVERED phenomenon or true curiosity story across distinct sub-pillars (`interactive_mind_test`, `curiosity_story`, `dark_psychology`, `social_dynamics`, `neuroscience_habit`, `cognitive_bias`, `game_theory`).
+6. **ANTI-FLATLINE PLATFORM PACKAGING**:
+   - `yt_title`: Concrete, visceral curiosity or immediate viewer-action title <=78 chars, 0–1 emoji, ending with `#Shorts`. **KILL generic clickbait like `"The Secret Mind Trick..."`!** Prefer specific stakes or action (`"Stare at This Spinning Spiral — Then Look at the Photo #Shorts"`, `"Why 91% of People Fail This 4-Second Color Test #Shorts"`, `"The 1954 Experiment That Broke Human Memory #Shorts"`).
+   - `caption` (Instagram Reels): MUST open on Line 1 (<75 chars) with a sharp personal question or challenge tailored to THIS episode — strictly ZERO `#Shorts` and ZERO `"brain reset"` spam!
 
 Return ONLY one valid JSON object matching this exact schema:
 {{"channel_pair":"{a.channel_pair}","niche":"{a.niche}",
-"trend_summary":"3-4 sentences synthesizing live psychology/mind trends + our channel insights and what bold creative angles we are testing",
+"trend_summary":"3-4 sentences synthesizing live psychology/mind/curiosity trends + our channel insights and what bold creative angles we are testing",
 "winning_patterns":{{"hooks":[""],"visual_mechanics":[""],"audio_triggers":[""],"optimal_duration_sec":21}},
-"content_prompts":[{{"prompt_id":"unique-kebab-case-id","concept_title":"Punchy human episode title","yt_title":"Punchy YT Shorts curiosity title <=78 chars #Shorts","production_mode":"cinema_flux_60fps","pillar":"dark_psychology|social_dynamics|interactive_mind_test|neuroscience_habit|body_language|cognitive_bias|game_theory","badge":"2-4 WORD TOP PILL LABEL","duration_sec":21,"fps":60,"resolution":"720x1280",
+"content_prompts":[{{"prompt_id":"unique-kebab-case-id","concept_title":"Punchy human episode title","yt_title":"Concrete action/curiosity YT Shorts title <=78 chars #Shorts","production_mode":"cinema_flux_60fps","pillar":"interactive_mind_test|curiosity_story|dark_psychology|social_dynamics|neuroscience_habit|body_language|cognitive_bias|game_theory","badge":"2-4 WORD TOP PILL LABEL","duration_sec":22,"fps":60,"resolution":"720x1280",
 "voice_persona":"andrew|brian|christopher|steffan|ava|emma|ryan|william","voice_rate":"+7%","audio_mood":"dark_cinematic|hypnotic_pulse|tension_thriller|warm_reflective|neon_mystery|focus_tick",
 "hook_line":"Exact spoken opening hook sentence",
 "loop_bridge":"How the final words loop seamlessly back into Beat 0",
 "debate_question":"Short personal comment-trigger question displayed on finale card",
 "script_beats":[
-  {{"id":"hook","spoken":"9-13 punchy spoken words","visual_cue":"Vivid photorealistic cinema shot concept (subject, moody lighting, camera angle) — zero text inside image","sfx":"sub_drop|whoosh|heartbeat|riser|tick|chime|boom","emphasis_words":["word1","word2"],"mood":"opening_tension"}},
-  {{"id":"escalation","spoken":"12-16 spoken words","visual_cue":"Distinct photorealistic cinematic scene illustrating the real-world proof or authentic perception stimulus","sfx":"whoosh","emphasis_words":["word1","word2"],"mood":"relatable_proof"}},
-  {{"id":"mechanism","spoken":"13-18 spoken words","visual_cue":"Dramatic macro/surreal photorealistic visual representing the brain or psychology mechanism","sfx":"heartbeat","emphasis_words":["word1","word2"],"mood":"revelation"}},
-  {{"id":"twist","spoken":"12-16 spoken words ending on a seamless grammatical bridge back into Beat 0","visual_cue":"Climactic visual mirror shot with intense rim lighting and emotional payoff","sfx":"boom","emphasis_words":["word1","word2"],"mood":"payoff"}}
+  {{"id":"hook","spoken":"9-14 punchy spoken words","visual_cue":"Vivid photorealistic cinema shot or exact authentic optical mode cue — zero text inside image","sfx":"sub_drop|whoosh|heartbeat|riser|tick|chime|boom","emphasis_words":["word1","word2"],"mood":"opening_tension"}},
+  {{"id":"escalation","spoken":"12-24 spoken words","visual_cue":"Distinct photorealistic cinematic scene or live perceptual stimulus","sfx":"whoosh","emphasis_words":["word1","word2"],"mood":"relatable_proof"}},
+  {{"id":"mechanism","spoken":"13-26 spoken words","visual_cue":"Dramatic macro/surreal photorealistic visual representing the brain mechanism or story twist","sfx":"heartbeat","emphasis_words":["word1","word2"],"mood":"revelation"}},
+  {{"id":"twist","spoken":"12-20 spoken words ending on a seamless grammatical bridge back into Beat 0","visual_cue":"Climactic visual mirror shot with intense rim lighting and emotional payoff","sfx":"boom","emphasis_words":["word1","word2"],"mood":"payoff"}}
 ],
 "visual_direction":{{"accent":"#38bdf8","accent2":"#a855f7","hotColor":"#f43f5e","backdrop_style":"noir_cinema|amber_thriller|emerald_lab|crimson_tension|neon_dusk","visual_arc":"2 sentences describing the photographic lighting, color mood, and rapid cut progression across beats"}},
 "caption":"Line-1 sharp personal question hook for IG Reels (ZERO #Shorts, ZERO brain-reset spam)",
-"hashtags":["#psychology","#darkpsychology","#humanbehavior","#mindset","#neuroscience","#reels"],
+"hashtags":["#psychology","#mindblown","#opticalillusion","#humanbehavior","#neuroscience","#reels"],
 "trend_reference":"Exact Live Trend signal + Channel Insight combined to invent this episode"}}]}}
 """
     try:

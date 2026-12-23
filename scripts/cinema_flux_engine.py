@@ -142,13 +142,14 @@ def plan_flux_storyboard(
     target_prompt: dict[str, Any],
     episode_data: dict[str, Any],
 ) -> dict[str, Any]:
-    """Asks Gemini (strict 4-model policy) to design a 6-8 shot rapid-cut photorealistic cinema storyboard."""
+    """Asks Gemini (strict 4-model policy) to design a rapid-cut 6-10 shot photorealistic cinema storyboard + optional authentic perceptual mode."""
     dur = float(episode_data["duration_sec"])
     beats = episode_data.get("beats") or []
     pillar = str(target_prompt.get("pillar") or "dark_psychology").lower()
     title = str(episode_data.get("title") or "")
     hook_line = str(target_prompt.get("hook_line") or (beats[0].get("spoken") if beats else "") or "")
-    target_shots = max(5, min(8, int(round(dur / 3.0))))
+    full_script_blob = " ".join([title, hook_line] + [str(b.get("spoken") or "") for b in beats]).lower()
+    target_shots = max(5, min(10, int(round(dur / 3.1))))
 
     prompt = f"""You are an Elite 10M-View Viral Short-Form Film Director & Cinematographer (A24 Noir x Fincher x Kurzgesagt Editorial).
 Turn this narrated vertical YouTube Short / Instagram Reel into a **JAW-DROPPING, RAPID-CUT {target_shots}-SHOT PHOTOREALISTIC AI CINEMA STORYBOARD** (one fresh breathtaking image every ~{dur/target_shots:.1f}s!).
@@ -165,18 +166,22 @@ EPISODE:
 STRICT CINEMA ART-DIRECTION RULES (WHAT MAKES PEOPLE STOP SCROLLING IN 0.2 SECONDS!):
 1. **STRICTLY ZERO TEXT / ZERO LETTERS / ZERO LOGOS / ZERO CRYPTO SYMBOLS IN IMAGE PROMPTS**: Never ask FLUX to draw text, words, UI screenshots, numbers, cryptocurrency/Bitcoin coins, currency symbols, brand logos, or watermarks — use timeless realistic human subjects, expressive eyes, dramatic silhouettes, moody rooms, hands, glass, rain, and shadows! Our crisp 60 FPS compositor renders all typography & captions cleanly on top!
 2. **CONCRETE, VISCERAL, PHOTOREALISTIC CINEMATOGRAPHY**: Every `flux_prompt` MUST describe a single vivid, dramatic, ultra-detailed film still (8k cinema lens, dramatic chiaroscuro / rim lighting, shallow depth of field, moody dark obsidian background with electric cyan/amber/crimson practical lights, vertical 9:16 composition, subject centered in upper-middle frame leaving darker breathing room near bottom for subtitles!).
-3. **COHESIVE VISUAL WORLD + RAPID ESCALATION**: Keep ONE consistent cinematic color grade & atmosphere across all {target_shots} shots while visually escalating every 2-3 seconds so there is NEVER a boring static moment!
-4. **FRAME-0 HOOK BANNER**: Write a punchy 2-4 word uppercase `hook_banner` (e.g. "THE 3-SECOND TRICK", "DON'T BLINK", "YOUR BRAIN LIES") displayed over Shot 1 for the first 2.0s so Frame 0 stops thumbs immediately.
-5. **OPTICAL ILLUSION MODE (`optical_mode`)**:
-   - Set `"none"` for normal dark psychology / neuroscience / behavioral / social dynamics episodes.
-   - Set `"troxler"` ONLY if the spoken script literally asks the viewer to stare at a center dot while surrounding soft colored shapes vanish via Troxler's Fading (we render 100% genuine stationary feathered peripheral orbs — NEVER faked alpha fades!).
-   - Set `"afterimage"` ONLY if the spoken script literally asks the viewer to stare at a negative/inverted image and then see fake colors on a black-and-white photo!
+3. **COHESIVE VISUAL WORLD + RAPID ESCALATION**: Keep ONE consistent cinematic color grade & atmosphere across all {target_shots} shots while visually escalating every 2-3.5 seconds so there is NEVER a boring static moment!
+4. **FRAME-0 HOOK BANNER**: Write a punchy 2-4 word uppercase `hook_banner` (e.g. "STARE AT THE DOT", "DON'T BLINK", "SAY THE COLOR", "WHAT HAPPENED NEXT?") displayed over Shot 1 for the first 2.0s so Frame 0 stops thumbs immediately.
+5. **AUTHENTIC INTERACTIVE PERCEPTUAL MODE (`optical_mode`)** — pick the exact mode ONLY when the spoken script literally conducts that real live test on the viewer (NEVER fake illusions!):
+   - `"none"`: Standard Photorealistic FLUX Cinema (dark psychology, true curiosity stories, neuroscience, social dynamics, game theory).
+   - `"troxler"`: Viewer stares at center dot while steady feathered peripheral pastel orbs vanish via genuine Troxler's Fading.
+   - `"afterimage"`: Viewer stares at a mathematically chroma-inverted negative portrait, then sees hallucinated full color on a pure B&W photo.
+   - `"spiral_mae"`: Viewer stares at a 60 FPS rotating hypnotic spiral for ~12s, then snaps to a 100% STILL FLUX photo that visibly warps/breathes (Motion Aftereffect / Waterfall Illusion!).
+   - `"motion_induced_blindness"`: Viewer stares at a center green dot while 3 stationary bright yellow dots vanish behind a rotating blue cross grid (genuine MIB!).
+   - `"blind_spot"`: Viewer closes one eye, stares at a calibrated left `+` cross, and makes the right glowing orb physically vanish inside their optic disc!
+   - `"stroop_reflex"`: Live 60 FPS rapid-fire color-word cognitive interference gauntlet ("SAY THE COLOR, NOT THE WORD!") synced to tick SFX so viewers stumble, replay & comment their score!
 
 Return ONLY valid JSON:
 {{
   "director_notes": "2 crisp sentences summarizing the visual world and pacing",
   "hook_banner": "2-4 WORD UPPERCASE HOOK",
-  "optical_mode": "none|troxler|afterimage",
+  "optical_mode": "none|troxler|afterimage|spiral_mae|motion_induced_blindness|blind_spot|stroop_reflex",
   "accent": "#38bdf8",
   "hot_color": "#f43f5e",
   "particle_tint": "#f59e0b",
@@ -198,7 +203,7 @@ Return ONLY valid JSON:
 
     # Normalize shot timestamps strictly contiguous across [0.0, dur]
     cleaned: list[dict[str, Any]] = []
-    n = min(8, len(shots))
+    n = min(10, len(shots))
     for i in range(n):
         s = shots[i] if isinstance(shots[i], dict) else {}
         fp = re.sub(r"\s+", " ", str(s.get("flux_prompt") or "")).strip()
@@ -238,11 +243,23 @@ Return ONLY valid JSON:
                 target_end = ((i + 1) / float(m)) * dur
             cleaned[i]["end_sec"] = round(max(min_end, min(max_end, target_end)), 3)
 
+    valid_modes = ("none", "troxler", "afterimage", "spiral_mae", "motion_induced_blindness", "blind_spot", "stroop_reflex")
     opt_mode = str(plan.get("optical_mode") or "none").strip().lower()
-    if opt_mode not in ("none", "troxler", "afterimage"):
+    if opt_mode not in valid_modes:
         opt_mode = "none"
-    if opt_mode == "none" and "troxler" in f"{title} {hook_line}".lower():
-        opt_mode = "troxler"
+    if opt_mode == "none":
+        if "troxler" in full_script_blob:
+            opt_mode = "troxler"
+        elif any(k in full_script_blob for k in ("motion aftereffect", "waterfall illusion", "spinning spiral", "rotating spiral")):
+            opt_mode = "spiral_mae"
+        elif "motion-induced blindness" in full_script_blob or "motion induced blindness" in full_script_blob:
+            opt_mode = "motion_induced_blindness"
+        elif any(k in full_script_blob for k in ("blind spot", "optic disc", "close your left eye")):
+            opt_mode = "blind_spot"
+        elif any(k in full_script_blob for k in ("stroop", "say the color, not the word", "color not the word")):
+            opt_mode = "stroop_reflex"
+        elif any(k in full_script_blob for k in ("afterimage", "negative photo", "inverted photo")):
+            opt_mode = "afterimage"
 
     hook_banner = re.sub(r"\s+", " ", str(plan.get("hook_banner") or "")).strip().upper()[:32]
     if not hook_banner:
@@ -649,6 +666,223 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
     ctx.restore();
   }}
 
+  function drawSpiralMaeOverlay(t, splitT) {{
+    // 100% AUTHENTIC Motion Aftereffect (Waterfall / Spiral Illusion): smooth 60fps rotating dual-arm Archimedean spiral!
+    const cx = W * 0.5, cy = H * 0.46;
+    ctx.save();
+    ctx.fillStyle = "#05070e";
+    ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 330, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.translate(cx, cy);
+    ctx.rotate(-t * 3.1);
+    const turns = 7.5;
+    const maxR = 345;
+    for (let arm = 0; arm < 2; arm++) {{
+      const baseA = arm * Math.PI;
+      ctx.beginPath();
+      const steps = 260;
+      for (let i = 0; i <= steps; i++) {{
+        const f = i / steps;
+        const ang = baseA + f * turns * Math.PI * 2;
+        const r = f * maxR;
+        const x = Math.cos(ang) * r;
+        const y = Math.sin(ang) * r;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }}
+      ctx.strokeStyle = arm === 0 ? "#e2e8f0" : "#38bdf8";
+      ctx.lineWidth = 17;
+      ctx.lineCap = "round";
+      ctx.stroke();
+    }}
+    ctx.restore();
+    // Crisp glowing crimson/white center fixation dot + countdown ring
+    const prog = clamp01(t / Math.max(1, splitT));
+    ctx.strokeStyle = "rgba(244,63,94,0.30)";
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(cx, cy, 26, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = "#f43f5e";
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(cx, cy, 26, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = "#f43f5e";
+    ctx.shadowColor = "#f43f5e";
+    ctx.shadowBlur = 16;
+    ctx.beginPath(); ctx.arc(cx, cy, 8.5, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(248,250,252,0.92)";
+    ctx.font = "800 20px 'Noto Sans','DejaVu Sans',sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("STARE AT THE RED DOT • DON'T BLINK", cx, 215);
+    ctx.restore();
+  }}
+
+  function drawMibOverlay(t, splitT) {{
+    // 100% AUTHENTIC Motion-Induced Blindness: 3 completely STATIONARY bright yellow targets + smooth rotating 60fps blue cross grid!
+    const cx = W * 0.5, cy = H * 0.46;
+    ctx.save();
+    ctx.fillStyle = "#04060d";
+    ctx.fillRect(0, 0, W, H);
+    // Rotating electric-blue cross mask
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(t * 0.82);
+    ctx.strokeStyle = "rgba(56,189,248,0.85)";
+    ctx.lineWidth = 3.2;
+    const step = 74;
+    for (let gx = -3; gx <= 3; gx++) {{
+      for (let gy = -3; gy <= 3; gy++) {{
+        const px = gx * step, py = gy * step;
+        if (Math.hypot(px, py) > 315) continue;
+        ctx.beginPath();
+        ctx.moveTo(px - 10, py); ctx.lineTo(px + 10, py);
+        ctx.moveTo(px, py - 10); ctx.lineTo(px, py + 10);
+        ctx.stroke();
+      }}
+    }}
+    ctx.restore();
+    // 3 ROCK-STEADY stationary bright yellow dots (ZERO fake fading!)
+    const angles = [-Math.PI / 2, Math.PI / 6, (5 * Math.PI) / 6];
+    for (const a of angles) {{
+      const bx = cx + Math.cos(a) * 185;
+      const by = cy + Math.sin(a) * 185;
+      // Small dark protective halo so blue crosses don't collide directly over yellow dots
+      ctx.fillStyle = "#04060d";
+      ctx.beginPath(); ctx.arc(bx, by, 22, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#facc15";
+      ctx.shadowColor = "rgba(250,204,21,0.85)";
+      ctx.shadowBlur = 14;
+      ctx.beginPath(); ctx.arc(bx, by, 10.5, 0, Math.PI * 2); ctx.fill();
+      ctx.shadowBlur = 0;
+    }}
+    // Flashing emerald center fixation dot + countdown ring
+    const prog = clamp01(t / Math.max(1, splitT));
+    const blink = (Math.sin(t * 14.0) > -0.2) ? 1.0 : 0.35;
+    ctx.strokeStyle = "rgba(52,211,153,0.28)";
+    ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.arc(cx, cy, 24, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = "#34d399";
+    ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.arc(cx, cy, 24, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = `rgba(52,211,153,${{blink}})`;
+    ctx.beginPath(); ctx.arc(cx, cy, 7.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(248,250,252,0.92)";
+    ctx.font = "800 20px 'Noto Sans','DejaVu Sans',sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("STARE AT THE GREEN DOT • WATCH YELLOW DOTS", cx, 215);
+    ctx.restore();
+  }}
+
+  function drawBlindSpotOverlay(t, splitT) {{
+    // 100% AUTHENTIC Optic-Disc Blind Spot Test: calibrated fixation + peripheral orb on dark obsidian field
+    const cy = H * 0.46;
+    const lx = 155, rx = 565;
+    ctx.save();
+    ctx.fillStyle = "#05070f";
+    ctx.fillRect(0, 0, W, H);
+    // Subtle horizon reference line (brain fills it straight across the blind spot!)
+    ctx.strokeStyle = "rgba(56,189,248,0.22)";
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(60, cy); ctx.lineTo(W - 60, cy); ctx.stroke();
+    // Left sharp fixation cross (+)
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(lx - 22, cy); ctx.lineTo(lx + 22, cy);
+    ctx.moveTo(lx, cy - 22); ctx.lineTo(lx, cy + 22);
+    ctx.stroke();
+    // Right steady high-contrast orb (physically vanishes inside right-eye optic disc!)
+    ctx.fillStyle = "#f43f5e";
+    ctx.shadowColor = "rgba(244,63,94,0.85)";
+    ctx.shadowBlur = 18;
+    ctx.beginPath(); ctx.arc(rx, cy, 24, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    // Countdown bar
+    const prog = clamp01(t / Math.max(1, splitT));
+    ctx.fillStyle = "rgba(255,255,255,0.14)";
+    roundRect(140, cy + 125, 440, 8, 4); ctx.fill();
+    ctx.fillStyle = "#38bdf8";
+    roundRect(140, cy + 125, 440 * prog, 8, 4); ctx.fill();
+    ctx.fillStyle = "rgba(248,250,252,0.92)";
+    ctx.font = "800 19px 'Noto Sans','DejaVu Sans',sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("CLOSE LEFT EYE • STARE AT + • MOVE PHONE SLOWLY", W * 0.5, 215);
+    ctx.restore();
+  }}
+
+  function drawStroopOverlay(t, splitT) {{
+    // 100% AUTHENTIC Live Stroop Cognitive Interference Gauntlet ("SAY THE COLOR, NOT THE WORD!")
+    const items = [
+      {{ word: "RED",    ink: "#38bdf8", name: "BLUE" }},
+      {{ word: "BLUE",   ink: "#f43f5e", name: "RED" }},
+      {{ word: "GREEN",  ink: "#facc15", name: "YELLOW" }},
+      {{ word: "YELLOW", ink: "#a855f7", name: "PURPLE" }},
+      {{ word: "PURPLE", ink: "#34d399", name: "GREEN" }},
+      {{ word: "ORANGE", ink: "#f43f5e", name: "RED" }},
+      {{ word: "WHITE",  ink: "#38bdf8", name: "BLUE" }}
+    ];
+    const startDelay = 1.6;
+    const span = Math.max(1.5, splitT - startDelay);
+    const stepDur = span / items.length;
+    const cx = W * 0.5, cy = H * 0.45;
+    ctx.save();
+    ctx.fillStyle = "rgba(5,8,18,0.82)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "rgba(248,250,252,0.94)";
+    ctx.font = "800 22px 'Noto Sans','DejaVu Sans',sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("SAY THE INK COLOR — NOT THE WORD!", cx, 215);
+
+    if (t < startDelay) {{
+      const cdown = Math.max(1, Math.ceil((startDelay - t) * 2));
+      ctx.fillStyle = "#facc15";
+      ctx.font = "900 110px 'Noto Sans','DejaVu Sans',sans-serif";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(cdown), cx, cy);
+    }} else {{
+      const rawIdx = Math.floor((t - startDelay) / stepDur);
+      const idx = Math.max(0, Math.min(items.length - 1, rawIdx));
+      const localU = clamp01(((t - startDelay) - idx * stepDur) / stepDur);
+      const it = items[idx];
+      const pop = 0.84 + 0.16 * easeOutCubic(Math.min(1, localU / 0.16));
+
+      // Glowing test card
+      const cw = 540, ch = 220;
+      ctx.fillStyle = "rgba(15,23,42,0.92)";
+      ctx.strokeStyle = hexToRgba(it.ink, 0.85);
+      ctx.lineWidth = 4;
+      roundRect(cx - cw * 0.5, cy - ch * 0.5, cw, ch, 28);
+      ctx.fill(); ctx.stroke();
+
+      // Round counter pill
+      ctx.fillStyle = "rgba(148,163,184,0.88)";
+      ctx.font = "800 20px 'Noto Sans','DejaVu Sans',sans-serif";
+      ctx.fillText(`ROUND ${{idx + 1}} / ${{items.length}}`, cx, cy - 72);
+
+      // Mismatched Stroop word
+      ctx.save();
+      ctx.translate(cx, cy + 12);
+      ctx.scale(pop, pop);
+      ctx.font = "900 84px 'Noto Sans','DejaVu Sans',sans-serif";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = it.ink;
+      ctx.shadowColor = hexToRgba(it.ink, 0.72);
+      ctx.shadowBlur = 24;
+      ctx.fillText(it.word, 0, 0);
+      ctx.restore();
+
+      // Per-round timer bar
+      ctx.fillStyle = "rgba(255,255,255,0.14)";
+      roundRect(cx - 210, cy + 78, 420, 10, 5); ctx.fill();
+      ctx.fillStyle = it.ink;
+      roundRect(cx - 210, cy + 78, 420 * (1 - localU), 10, 5); ctx.fill();
+    }}
+    ctx.restore();
+  }}
+
   function renderAt(t) {{
     const dur = Number(DATA.duration_sec || 22);
     const shots = DATA.shots || [];
@@ -656,12 +890,43 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
     ctx.fillStyle = "#04060c";
     ctx.fillRect(0, 0, W, H);
 
-    // Special optical modes when requested by interactive_mind_test
-    if (DATA.optical_mode === "troxler" && t < dur * 0.74) {{
+    // Special authentic 60 FPS perceptual modes when requested by interactive_mind_test
+    const mode = DATA.optical_mode || "none";
+    const splitMap = {{ troxler: 0.74, afterimage: 0.58, spiral_mae: 0.64, motion_induced_blindness: 0.72, blind_spot: 0.72, stroop_reflex: 0.74 }};
+    const splitT = dur * (splitMap[mode] || 0.72);
+
+    if (mode === "troxler" && t < splitT) {{
       drawShotImage(IMGS[0], "zoom_in", t / Math.max(1, dur), t, 0.22, 1.0);
       drawTroxlerOverlay(t, dur);
-    }} else if (DATA.optical_mode === "afterimage" && IMGS.length >= 2) {{
-      const splitT = dur * 0.58;
+    }} else if (mode === "spiral_mae") {{
+      if (t < splitT) {{
+        drawSpiralMaeOverlay(t, splitT);
+      }} else {{
+        // 100% STILL photorealistic FLUX image (zero Ken Burns drift!) so the viewer's visual cortex visibly warps it!
+        const stillImg = IMGS[0];
+        if (stillImg) {{
+          ctx.drawImage(stillImg, 0, 0, W, H);
+        }}
+        const dt = t - splitT;
+        if (dt < 0.22) {{
+          ctx.fillStyle = `rgba(255,255,255,${{(1 - easeOutCubic(dt / 0.22)) * 0.35}})`;
+          ctx.fillRect(0, 0, W, H);
+        }}
+        ctx.save();
+        ctx.fillStyle = "rgba(255,255,255,0.94)";
+        ctx.font = "800 19px 'Noto Sans','DejaVu Sans',sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("THIS PHOTO IS 100% STILL — IS IT BREATHING?", W * 0.5, 215);
+        ctx.restore();
+      }}
+    }} else if (mode === "motion_induced_blindness" && t < splitT) {{
+      drawMibOverlay(t, splitT);
+    }} else if (mode === "blind_spot" && t < splitT) {{
+      drawBlindSpotOverlay(t, splitT);
+    }} else if (mode === "stroop_reflex" && t < splitT) {{
+      drawShotImage(IMGS[0], "zoom_in", t / Math.max(1, dur), t, 0.25, 1.0);
+      drawStroopOverlay(t, splitT);
+    }} else if (mode === "afterimage" && IMGS.length >= 2) {{
       if (t < splitT) {{
         drawShotImage(IMGS[0], "zoom_in", 0.0, 0.0, 1.0, 1.0);
         // Center fixation dot + countdown ring
@@ -727,9 +992,9 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
         drawShotImage(IMGS[cur.img_idx], cur.camera, localU, localT, 1.0, 1.0);
       }}
 
-      // Smooth flash dissolve right when Troxler fixation hands off to the FLUX reveal
-      if (DATA.optical_mode === "troxler") {{
-        const revealDt = t - dur * 0.74;
+      // Smooth flash dissolve right when an interactive fixation mode hands off to the FLUX reveal
+      if (mode !== "none" && mode !== "afterimage" && mode !== "spiral_mae") {{
+        const revealDt = t - splitT;
         if (revealDt >= 0 && revealDt < 0.24) {{
           const fa = (1 - easeOutCubic(revealDt / 0.24)) * 0.30;
           ctx.save();
@@ -741,7 +1006,7 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
 
       // Seamless visual loop bridge: gently dissolve final 0.36s back toward Shot 0 Frame-0 state
       const loopDur = 0.36;
-      if (DATA.optical_mode === "none" && shots.length >= 2 && t > dur - loopDur) {{
+      if (mode === "none" && shots.length >= 2 && t > dur - loopDur) {{
         const loopU = clamp01((t - (dur - loopDur)) / loopDur);
         const loopAlpha = easeInOutSine(loopU) * 0.94;
         drawShotImage(IMGS[shots[0].img_idx], shots[0].camera, 0.0, 0.0, loopAlpha, 1.0);
@@ -749,7 +1014,7 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
     }}
 
     drawScrimAndVignette();
-    if (DATA.optical_mode !== "troxler") drawParticles(t);
+    if (mode === "none" || t >= splitT) drawParticles(t);
     drawTopChrome(t, dur);
     drawFinaleDebateCard(t, dur);
     drawKineticCaptions(t);
@@ -1009,13 +1274,27 @@ def produce_flux_episode(
     # Sync subtle cut-level Foley to actual visual cuts (non-fatal if remaster fails)
     if callable(remaster_audio_fn):
         cut_hits: list[dict[str, Any]] = []
-        if opt_mode == "troxler":
-            cut_hits.append({"time_sec": round(dur * 0.74, 3), "transition": "flash", "camera": "impact_punch"})
-            for s in shots[1:]:
-                if float(s.get("start_sec", 0.0)) > dur * 0.76:
-                    cut_hits.append({"time_sec": s["start_sec"], "transition": s.get("transition", "dissolve"), "camera": s.get("camera", "")})
-        elif opt_mode == "afterimage":
-            cut_hits.append({"time_sec": round(dur * 0.58, 3), "transition": "flash", "camera": "impact_punch"})
+        split_ratios = {
+            "troxler": 0.74,
+            "afterimage": 0.58,
+            "spiral_mae": 0.64,
+            "motion_induced_blindness": 0.72,
+            "blind_spot": 0.72,
+            "stroop_reflex": 0.74,
+        }
+        if opt_mode in split_ratios:
+            split_t = round(dur * split_ratios[opt_mode], 3)
+            if opt_mode == "stroop_reflex":
+                start_d = 1.6
+                span_s = max(1.5, split_t - start_d)
+                step_s = span_s / 7.0
+                for ri in range(7):
+                    cut_hits.append({"time_sec": round(start_d + ri * step_s, 3), "transition": "glitch", "camera": ""})
+            cut_hits.append({"time_sec": split_t, "transition": "flash", "camera": "impact_punch"})
+            if opt_mode not in ("afterimage", "spiral_mae"):
+                for s in shots[1:]:
+                    if float(s.get("start_sec", 0.0)) > split_t + 0.35:
+                        cut_hits.append({"time_sec": s["start_sec"], "transition": s.get("transition", "dissolve"), "camera": s.get("camera", "")})
         else:
             for s in shots[1:]:
                 cut_hits.append({"time_sec": s["start_sec"], "transition": s.get("transition", "dissolve"), "camera": s.get("camera", "")})

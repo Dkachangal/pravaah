@@ -195,10 +195,15 @@ def optimize_stalled_shorts(pair, state, max_edits=2, max_views=200):
         except Exception:
             continue
         age_h = (now - pub_dt).total_seconds() / 3600.0
-        if 24.0 <= age_h <= 24.0 * 14 and views < max_views:
-            candidates.append(v)
+        fast_rescue = (pair == "pair1" and 6.0 <= age_h < 24.0 and views < 40)
+        if fast_rescue or (24.0 <= age_h <= 24.0 * 14 and views < max_views):
+            v_copy = dict(v)
+            v_copy["_age_h"] = round(age_h, 1)
+            v_copy["_fast_rescue"] = fast_rescue
+            candidates.append(v_copy)
 
-    candidates.sort(key=lambda x: int(x.get("views") or 0))
+    # Prioritize fresh Pair 1 6h flatlines first so new CinemaFlux Shorts get same-day shelf rescue
+    candidates.sort(key=lambda x: (0 if x.get("_fast_rescue") else 1, int(x.get("views") or 0)))
     targets = candidates[:max(1, min(2, int(max_edits)))]
     if not targets:
         return {
@@ -206,7 +211,7 @@ def optimize_stalled_shorts(pair, state, max_edits=2, max_views=200):
             "optimized": [],
             "newly_optimized_ids": [],
             "skipped_recently_optimized": skipped_recent,
-            "note": f"No un-optimized stalled Shorts (<{max_views} views, 24h-14d old) found on {pair} (skipped {skipped_recent} edited <7d ago).",
+            "note": f"No un-optimized stalled Shorts (<40v at 6-24h or <{max_views}v at 24h-14d) found on {pair} (skipped {skipped_recent} edited <7d ago).",
         }
 
     engine = GeminiEngine()
@@ -224,17 +229,18 @@ def optimize_stalled_shorts(pair, state, max_edits=2, max_views=200):
         cat_id = cur_snip.get("categoryId") or "24"
         cur_title = cur_snip.get("title") or cand.get("title") or ""
         cur_desc = cur_snip.get("description") or ""
+        age_label = f"{cand.get('_age_h', 24)}h (FAST 6H FLATLINE RESCUE)" if cand.get("_fast_rescue") else ">24h"
 
         prompt = f"""You are a 10M-view viral YouTube Shorts packaging & CTR director.
-This Short on {pair} stalled at {cand.get('views', 0)} views after >24h:
+This Short on {pair} stalled at {cand.get('views', 0)} views after {age_label}:
 CURRENT TITLE: {cur_title}
 CURRENT DESCRIPTION: {cur_desc[:400]}
 CHANNEL WINNING FORMULAS: {json.dumps(winners, ensure_ascii=False)[:800]}
 
 Rewrite the title, description, and tags to maximize 0.2s scroll-stop curiosity, rewatches, and comments.
 STRICT RULES:
-- KILL clinical/textbook jargon (NO boring academic titles or "| ASMR Satisfying Loop" templates!).
-- Title MUST be <= 82 chars, punchy human-creator personal curiosity/stakes faithful to the actual video (e.g. "Why people pull away silently... 🧠 #Shorts" or "Your brain fails this 5-second test 👀 #Shorts"), 0-1 emoji, ending with `#Shorts`.
+- KILL clinical/textbook jargon AND generic clickbait like "The Secret Mind Trick..." or "| ASMR Satisfying Loop"!
+- Title MUST be <= 82 chars, concrete human-creator curiosity/stakes or viewer challenge faithful to the actual video (e.g. "Why Asking for a Small Favor Makes Enemies Trust You #Shorts" or "Your Brain Fails This 5-Second Test #Shorts"), 0-1 emoji, ending with `#Shorts`.
 - Description MUST open with a crisp viewer question hook + 6-8 clean hashtags (ZERO "Send this to someone who needs a brain reset!" spam!).
 - Tags: 8-12 concise search keywords (no # prefix).
 
