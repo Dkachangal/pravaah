@@ -75,32 +75,50 @@ def trash_drive_file(drive_file_id):
 
 
 def cleanup_retired_drive_files(state):
-    """Safely delete Pair 1 retired_old_niche MP4s from Google Drive (never touches Pair 2 or active Mind Lab files)."""
+    """Safely delete Pair 1 retired_old_niche / retired_legacy_2d MP4s and untracked Pair 1 orphans from Drive (never touches Pair 2 or active CinemaFlux files)."""
     p1_room = ((state.get("store_room") or {}).get("pair1")) or []
     targets = []
+    target_ids = set()
+    active_ids = set()
     for rec in p1_room:
         if not isinstance(rec, dict):
-            continue
-        if rec.get("status") != "retired_old_niche":
             continue
         fid = str(rec.get("drive_file_id") or "").strip()
         fname = str(rec.get("drive_file_name") or "")
         vid = str(rec.get("video_id") or "")
-        if not fid:
+        st = str(rec.get("status") or "")
+        if fid and st in ("ready_in_drive", "publishing", "partial_published"):
+            active_ids.add(fid)
+        if st not in ("retired_old_niche", "retired_legacy_2d"):
+            continue
+        if not fid or fid in target_ids:
             continue
         if re.search(r"bounc|pair2", f"{fname} {vid}", flags=re.IGNORECASE):
             continue
-        targets.append({"video_id": vid, "drive_file_id": fid, "drive_file_name": fname})
+        target_ids.add(fid)
+        targets.append({"video_id": vid, "drive_file_id": fid, "drive_file_name": fname, "reason": st})
+
+    # Also detect untracked orphan Pair 1 MP4s sitting in Pair 1's Drive folder (never touch Pair 2 / bouncy files!)
+    live_before = list_store_room_videos("pair1")
+    for lf in live_before:
+        fid = str(lf.get("drive_file_id") or "").strip()
+        fname = str(lf.get("name") or "")
+        if not fid or fid in active_ids or fid in target_ids:
+            continue
+        if re.search(r"bounc|pair2", fname, flags=re.IGNORECASE):
+            continue
+        if fname.lower().startswith("pair1_") or fname.lower().endswith(".mp4"):
+            target_ids.add(fid)
+            targets.append({"video_id": "orphan_drive_mp4", "drive_file_id": fid, "drive_file_name": fname, "reason": "untracked_orphan"})
 
     if not targets:
-        live = list_store_room_videos("pair1")
         return {
             "purged_drive_file_ids": [],
             "purged_videos": [],
             "errors": [],
-            "drive_live_count": len(live),
-            "drive_live_files": live,
-            "note": "No retired_old_niche Pair 1 MP4s remaining to purge.",
+            "drive_live_count": len(live_before),
+            "drive_live_files": live_before,
+            "note": "No retired or orphan Pair 1 MP4s remaining to purge.",
         }
 
     token = get_drive_access_token()
@@ -118,7 +136,7 @@ def cleanup_retired_drive_files(state):
             if r.status_code in (200, 204, 404):
                 purged_ids.append(fid)
                 purged_videos.append({**t, "http_status": r.status_code})
-                print(f"[CleanupDrive] Purged retired Pair 1 file {fid} ({t['drive_file_name'] or t['video_id']}) HTTP {r.status_code}", flush=True)
+                print(f"[CleanupDrive] Purged Pair 1 ({t['reason']}) {fid} ({t['drive_file_name'] or t['video_id']}) HTTP {r.status_code}", flush=True)
             else:
                 errors.append(f"{fid}: HTTP {r.status_code} {r.text[:140]}")
         except Exception as exc:
@@ -131,7 +149,7 @@ def cleanup_retired_drive_files(state):
         "errors": errors,
         "drive_live_count": len(live),
         "drive_live_files": live,
-        "note": f"Purged {len(purged_ids)}/{len(targets)} retired_old_niche Pair 1 file(s); live Pair 1 Drive files={len(live)}.",
+        "note": f"Purged {len(purged_ids)}/{len(targets)} retired/orphan Pair 1 file(s); live Pair 1 Drive files={len(live)}.",
     }
 
 

@@ -681,13 +681,35 @@ def select_target_video(state, channel_pair, video_id="", prompt_id="", drive_fi
                     break
 
     if target is None:
-        for status_pref in ("publishing", "ready_in_drive", "partial_published"):
-            for item in store_room:
-                if isinstance(item, dict) and item.get("status") == status_pref:
-                    target = dict(item)
+        if channel_pair == "pair1":
+            def _is_flux(it):
+                return (
+                    str(it.get("production_mode") or "").lower() == "cinema_flux_60fps"
+                    or "cinema_flux" in str(it.get("generation_mode") or "").lower()
+                )
+            def _is_mind(it):
+                return (
+                    _is_flux(it)
+                    or str(it.get("production_mode") or "").lower() == "cinema_mind_60fps"
+                    or "cinema_mind" in str(it.get("generation_mode") or "").lower()
+                )
+            for status_pref in ("publishing", "ready_in_drive", "partial_published"):
+                cands = [it for it in store_room if isinstance(it, dict) and it.get("status") == status_pref]
+                if cands:
+                    target = dict(
+                        next((it for it in cands if _is_flux(it)), None)
+                        or next((it for it in cands if _is_mind(it)), None)
+                        or cands[0]
+                    )
                     break
-            if target is not None:
-                break
+        else:
+            for status_pref in ("publishing", "ready_in_drive", "partial_published"):
+                for item in store_room:
+                    if isinstance(item, dict) and item.get("status") == status_pref:
+                        target = dict(item)
+                        break
+                if target is not None:
+                    break
 
     if not target:
         raise RuntimeError(

@@ -163,7 +163,7 @@ EPISODE:
 {json.dumps([{"id": b["id"], "start_sec": b["start_sec"], "end_sec": b["end_sec"], "spoken": b["spoken"], "visual_cue": b.get("visual_cue", "")} for b in beats], indent=2, ensure_ascii=False)}
 
 STRICT CINEMA ART-DIRECTION RULES (WHAT MAKES PEOPLE STOP SCROLLING IN 0.2 SECONDS!):
-1. **STRICTLY ZERO TEXT / ZERO LETTERS / ZERO WATERMARKS IN IMAGE PROMPTS**: Never ask FLUX to draw text, words, UI screenshots, labels, or numbers inside the artwork — our crisp 60 FPS compositor renders all typography & captions cleanly on top!
+1. **STRICTLY ZERO TEXT / ZERO LETTERS / ZERO LOGOS / ZERO CRYPTO SYMBOLS IN IMAGE PROMPTS**: Never ask FLUX to draw text, words, UI screenshots, numbers, cryptocurrency/Bitcoin coins, currency symbols, brand logos, or watermarks — use timeless realistic human subjects, expressive eyes, dramatic silhouettes, moody rooms, hands, glass, rain, and shadows! Our crisp 60 FPS compositor renders all typography & captions cleanly on top!
 2. **CONCRETE, VISCERAL, PHOTOREALISTIC CINEMATOGRAPHY**: Every `flux_prompt` MUST describe a single vivid, dramatic, ultra-detailed film still (8k cinema lens, dramatic chiaroscuro / rim lighting, shallow depth of field, moody dark obsidian background with electric cyan/amber/crimson practical lights, vertical 9:16 composition, subject centered in upper-middle frame leaving darker breathing room near bottom for subtitles!).
 3. **COHESIVE VISUAL WORLD + RAPID ESCALATION**: Keep ONE consistent cinematic color grade & atmosphere across all {target_shots} shots while visually escalating every 2-3 seconds so there is NEVER a boring static moment!
 4. **FRAME-0 HOOK BANNER**: Write a punchy 2-4 word uppercase `hook_banner` (e.g. "THE 3-SECOND TRICK", "DON'T BLINK", "YOUR BRAIN LIES") displayed over Shot 1 for the first 2.0s so Frame 0 stops thumbs immediately.
@@ -186,7 +186,7 @@ Return ONLY valid JSON:
       "end_sec": 3.0,
       "camera": "impact_punch|zoom_in|zoom_out|pan_left|pan_right",
       "transition": "flash|dissolve|whip_zoom|glitch",
-      "flux_prompt": "Vertical 9:16 dramatic cinematic film still of ..., moody chiaroscuro rim lighting, shallow depth of field, photorealistic 8k, dark lower third, no text, no letters, no watermark"
+      "flux_prompt": "Vertical 9:16 dramatic cinematic film still of ..., moody chiaroscuro rim lighting, shallow depth of field, photorealistic 8k, dark lower third, no text, no logos, no crypto symbols, no watermark"
     }}
   ]
 }}"""
@@ -205,7 +205,9 @@ Return ONLY valid JSON:
         if not fp:
             continue
         if "no text" not in fp.lower():
-            fp += ", vertical 9:16 portrait cinema composition, moody chiaroscuro lighting, photorealistic, ultra detailed, dark lower third, no text, no letters, no watermark"
+            fp += ", vertical 9:16 portrait cinema composition, moody chiaroscuro lighting, photorealistic, ultra detailed, dark lower third, no text, no letters, no logos, no crypto symbols, no watermark"
+        elif "no logos" not in fp.lower():
+            fp += ", no logos, no crypto symbols, no watermark"
         cam = str(s.get("camera") or "").lower()
         if cam not in ("impact_punch", "zoom_in", "zoom_out", "pan_left", "pan_right"):
             cam = ("impact_punch", "zoom_in", "pan_right", "zoom_out", "pan_left")[i % 5]
@@ -324,18 +326,27 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
     }});
   }}
 
-  // Build clean 2-3 word karaoke chunks respecting sentence breaks & pauses
+  // Build clean 1-3 word karaoke chunks respecting sentence breaks, pauses, and long words
   function buildChunks(words) {{
     const chunks = [];
     let cur = [];
     for (let i = 0; i < (words || []).length; i++) {{
       const w = words[i];
       if (!w || !w.word) continue;
+      const wLen = String(w.word).length;
+      const curChars = cur.reduce((s, x) => s + String(x.word).length + 1, 0);
+      const hasLongInCur = cur.some((x) => String(x.word).length >= 9);
+      // Flush BEFORE pushing if adding this word would overcrowd the line
+      if (cur.length > 0 && ((curChars + wLen > 17) || (wLen >= 10 && cur.length >= 1) || (hasLongInCur && cur.length >= 2))) {{
+        chunks.push({{ start: cur[0].start, end: cur[cur.length - 1].end, words: cur }});
+        cur = [];
+      }}
       cur.push(w);
       const next = words[i + 1];
       const pauseGap = next ? (next.start - w.end) : 9.9;
       const chars = cur.reduce((s, x) => s + String(x.word).length + 1, 0);
-      if (cur.length >= 3 || chars >= 16 || w.break_after || pauseGap > 0.22 || i === words.length - 1) {{
+      const maxWords = cur.some((x) => String(x.word).length >= 9) ? 2 : 3;
+      if (cur.length >= maxWords || chars >= 15 || wLen >= 11 || w.break_after || pauseGap > 0.22 || i === words.length - 1) {{
         chunks.push({{ start: cur[0].start, end: cur[cur.length - 1].end, words: cur }});
         cur = [];
       }}
@@ -543,44 +554,47 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
 
     ctx.font = "900 54px 'Noto Sans','DejaVu Sans',sans-serif";
     ctx.textBaseline = "middle";
-    const gap = 16;
-    const widths = active.words.map((w) => ctx.measureText(String(w.word).toUpperCase()).width);
-    const totalW = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, widths.length - 1);
-    const fit = totalW > 640 ? 640 / totalW : 1.0;
+    const gap = 28;
+    const metas = active.words.map((w) => {{
+      const txt = String(w.word).toUpperCase();
+      const norm = txt.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const isNow = t >= w.start - 0.03 && t <= w.end + 0.06;
+      const isEmph = EMPH_SET.has(norm);
+      const wScale = isNow ? 1.09 : 1.0;
+      const baseW = ctx.measureText(txt).width;
+      const slotW = baseW * wScale;
+      return {{ txt, isNow, isEmph, wScale, baseW, slotW }};
+    }});
+    const totalW = metas.reduce((a, m) => a + m.slotW, 0) + gap * Math.max(0, metas.length - 1);
+    const fit = totalW > 630 ? 630 / totalW : 1.0;
 
     ctx.translate(W * 0.5, y);
     ctx.scale(chunkScale * fit, chunkScale * fit);
     let x = -totalW * 0.5;
     ctx.textAlign = "left";
 
-    for (let i = 0; i < active.words.length; i++) {{
-      const w = active.words[i];
-      const txt = String(w.word).toUpperCase();
-      const norm = txt.toLowerCase().replace(/[^a-z0-9]/g, "");
-      const isNow = t >= w.start - 0.03 && t <= w.end + 0.06;
-      const isEmph = EMPH_SET.has(norm);
-      const wScale = isNow ? 1.09 : 1.0;
-
+    for (let i = 0; i < metas.length; i++) {{
+      const m = metas[i];
       ctx.save();
-      ctx.translate(x + widths[i] * 0.5, 0);
-      ctx.scale(wScale, wScale);
+      ctx.translate(x + m.slotW * 0.5, 0);
+      ctx.scale(m.wScale, m.wScale);
       ctx.lineJoin = "round";
       ctx.lineWidth = 13;
       ctx.strokeStyle = "rgba(3,5,12,0.95)";
-      ctx.strokeText(txt, -widths[i] * 0.5, 0);
+      ctx.strokeText(m.txt, -m.baseW * 0.5, 0);
 
-      if (isNow) {{
-        ctx.fillStyle = isEmph ? DATA.hot_color : "#facc15";
-        ctx.shadowColor = isEmph ? hexToRgba(DATA.hot_color, 0.85) : "rgba(250,204,21,0.75)";
+      if (m.isNow) {{
+        ctx.fillStyle = m.isEmph ? DATA.hot_color : "#facc15";
+        ctx.shadowColor = m.isEmph ? hexToRgba(DATA.hot_color, 0.85) : "rgba(250,204,21,0.75)";
         ctx.shadowBlur = 24;
-      }} else if (isEmph) {{
+      }} else if (m.isEmph) {{
         ctx.fillStyle = DATA.accent;
       }} else {{
         ctx.fillStyle = "#ffffff";
       }}
-      ctx.fillText(txt, -widths[i] * 0.5, 0);
+      ctx.fillText(m.txt, -m.baseW * 0.5, 0);
       ctx.restore();
-      x += widths[i] + gap;
+      x += m.slotW + gap;
     }}
     ctx.restore();
   }}
