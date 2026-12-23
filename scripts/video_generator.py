@@ -663,6 +663,7 @@ Return ONLY valid JSON:
             if worker_url and callback_secret and os.getenv("FORCE_CINEMA_KIT_2D") != "1":
                 try:
                     print("[VideoGen] Launching CinemaFlux 60 FPS Photorealistic AI Cinema Studio (FLUX.1-schnell)...", flush=True)
+                    audio_seed = abs(hash(prompt_id)) % 100000
                     render_meta, director_notes, n_flux_shots = cfe.produce_flux_episode(
                         engine=engine,
                         target_prompt=target_prompt,
@@ -671,6 +672,13 @@ Return ONLY valid JSON:
                         out_mp4_path=final_video_path,
                         worker_url=worker_url,
                         callback_secret=callback_secret,
+                        remaster_audio_fn=lambda cut_hits: vs.build_mastered_soundtrack(
+                            voice_data=voice_data,
+                            out_wav_path=wav_path,
+                            audio_mood=audio_mood,
+                            seed=audio_seed,
+                            extra_hits=cut_hits,
+                        ),
                     )
                     duration_sec = round(float(render_meta.get("duration_sec") or voice_data["duration_sec"]), 2)
                     gen_mode = f"cinema_flux_60fps_{n_flux_shots}shots"

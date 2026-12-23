@@ -536,12 +536,14 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
     let active = null;
     for (let i = 0; i < CHUNKS.length; i++) {{
       const c = CHUNKS[i];
-      if (t >= c.start - 0.04 && t <= c.end + 0.14) {{
+      const nextStart = (i + 1 < CHUNKS.length) ? CHUNKS[i + 1].start : (c.end + 0.5);
+      const holdEnd = Math.min(c.end + 0.42, nextStart - 0.03);
+      if (t >= c.start - 0.04 && t <= Math.max(c.end + 0.12, holdEnd)) {{
         active = c;
         break;
       }}
     }}
-    // At exact Frame 0 (t=0.0s), show first chunk cleanly if narration begins <=0.18s
+    // At exact Frame 0 (t=0.0s), show first chunk cleanly if narration begins <=0.25s
     if (!active && t < 0.2 && CHUNKS.length && CHUNKS[0].start < 0.25) {{
       active = CHUNKS[0];
     }}
@@ -600,35 +602,49 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
   }}
 
   function drawFinaleDebateCard(t, dur) {{
-    if (!DATA.debate_question || t < dur - 2.6) return;
-    const a = easeOutCubic((t - (dur - 2.6)) / 0.35);
+    if (!DATA.debate_question || t < dur - 2.65) return;
+    const fadeIn = easeOutCubic((t - (dur - 2.65)) / 0.35);
+    const fadeOut = t > dur - 0.18 ? clamp01((dur - t) / 0.18) : 1.0;
+    const a = fadeIn * fadeOut;
+    if (a <= 0.01) return;
     ctx.save();
     ctx.globalAlpha = a;
-    const cw = 620, ch = 96;
-    const cx = (W - cw) * 0.5, cy = 765;
-    ctx.fillStyle = "rgba(10, 15, 30, 0.84)";
-    ctx.strokeStyle = hexToRgba(DATA.hot_color, 0.82);
+    const cw = 620, ch = 98;
+    const cx = (W - cw) * 0.5, cy = 762;
+    ctx.fillStyle = "rgba(10, 15, 30, 0.86)";
+    ctx.strokeStyle = hexToRgba(DATA.hot_color, 0.84);
     ctx.lineWidth = 2.5;
     roundRect(cx, cy, cw, ch, 20);
     ctx.fill(); ctx.stroke();
 
     ctx.fillStyle = "#f8fafc";
-    ctx.font = "800 24px 'Noto Sans','DejaVu Sans',sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const q = String(DATA.debate_question);
-    // Simple 2-line wrap if > 42 chars
-    if (q.length > 42) {{
-      const words = q.split(" ");
+    const q = String(DATA.debate_question).trim();
+    const maxW = cw - 44;
+    let lines = [q];
+    if (q.length > 36) {{
+      const words = q.split(/\\s+/);
+      const mid = Math.ceil(q.length * 0.52);
       let l1 = "", l2 = "";
       for (const wd of words) {{
-        if ((l1 + " " + wd).trim().length <= 36) l1 = (l1 + " " + wd).trim();
+        if (!l2 && (l1 + " " + wd).trim().length <= Math.max(24, mid)) l1 = (l1 + " " + wd).trim();
         else l2 = (l2 + " " + wd).trim();
       }}
-      ctx.fillText(l1, W * 0.5, cy + 34);
-      ctx.fillText(l2, W * 0.5, cy + 64);
+      lines = l2 ? [l1, l2] : [l1];
+    }}
+    let fs = 24;
+    while (fs > 16) {{
+      ctx.font = `800 ${{fs}}px 'Noto Sans','DejaVu Sans',sans-serif`;
+      const widest = Math.max(...lines.map((ln) => ctx.measureText(ln).width));
+      if (widest <= maxW) break;
+      fs -= 1;
+    }}
+    if (lines.length === 2) {{
+      ctx.fillText(lines[0], W * 0.5, cy + 34, maxW);
+      ctx.fillText(lines[1], W * 0.5, cy + 66, maxW);
     }} else {{
-      ctx.fillText(q, W * 0.5, cy + 48);
+      ctx.fillText(lines[0], W * 0.5, cy + 49, maxW);
     }}
     ctx.restore();
   }}
@@ -648,15 +664,32 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
       const splitT = dur * 0.58;
       if (t < splitT) {{
         drawShotImage(IMGS[0], "zoom_in", 0.0, 0.0, 1.0, 1.0);
-        // Center fixation dot
+        // Center fixation dot + countdown ring
+        const prog = clamp01(t / Math.max(1, splitT));
         ctx.save();
+        ctx.strokeStyle = "rgba(255,255,255,0.35)";
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(W * 0.5, H * 0.45, 24, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(W * 0.5, H * 0.45, 24, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); ctx.stroke();
         ctx.fillStyle = "#ffffff";
         ctx.strokeStyle = "#000000";
         ctx.lineWidth = 4;
         ctx.beginPath(); ctx.arc(W * 0.5, H * 0.45, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = "rgba(255,255,255,0.92)";
+        ctx.font = "800 20px 'Noto Sans','DejaVu Sans',sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("STARE AT THE DOT • DON'T MOVE", W * 0.5, 215);
         ctx.restore();
       }} else {{
         drawShotImage(IMGS[1], "zoom_in", 0.0, 0.0, 1.0, 1.0);
+        ctx.save();
+        ctx.fillStyle = "rgba(255,255,255,0.92)";
+        ctx.font = "800 20px 'Noto Sans','DejaVu Sans',sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("THIS PHOTO IS 100% BLACK & WHITE", W * 0.5, 215);
+        ctx.restore();
       }}
     }} else {{
       // Rapid-cut Photorealistic FLUX Cinema Mode!
@@ -692,6 +725,26 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
         }}
       }} else {{
         drawShotImage(IMGS[cur.img_idx], cur.camera, localU, localT, 1.0, 1.0);
+      }}
+
+      // Smooth flash dissolve right when Troxler fixation hands off to the FLUX reveal
+      if (DATA.optical_mode === "troxler") {{
+        const revealDt = t - dur * 0.74;
+        if (revealDt >= 0 && revealDt < 0.24) {{
+          const fa = (1 - easeOutCubic(revealDt / 0.24)) * 0.30;
+          ctx.save();
+          ctx.fillStyle = `rgba(255,255,255,${{fa}})`;
+          ctx.fillRect(0, 0, W, H);
+          ctx.restore();
+        }}
+      }}
+
+      // Seamless visual loop bridge: gently dissolve final 0.36s back toward Shot 0 Frame-0 state
+      const loopDur = 0.36;
+      if (DATA.optical_mode === "none" && shots.length >= 2 && t > dur - loopDur) {{
+        const loopU = clamp01((t - (dur - loopDur)) / loopDur);
+        const loopAlpha = easeInOutSine(loopU) * 0.94;
+        drawShotImage(IMGS[shots[0].img_idx], shots[0].camera, 0.0, 0.0, loopAlpha, 1.0);
       }}
     }}
 
@@ -902,17 +955,19 @@ def produce_flux_episode(
     worker_url: str,
     callback_secret: str,
     save_keyframes_dir: str | None = None,
+    remaster_audio_fn: Any = None,
 ) -> tuple[dict[str, Any], str, int]:
     """
     End-to-end Photorealistic FLUX 60 FPS Cinema pipeline:
     1) Gemini plans 6-8 rapid-cut photorealistic shots
     2) Parallel Workers AI FLUX.1-schnell fetches every shot
-    3) 60 FPS Chrome+FFmpeg cinema compositor renders & verifies final 720x1280 MP4
+    3) Optional cut-synced SFX remastering before 60 FPS Chrome+FFmpeg render & ffprobe QA
     Returns (render_meta, director_notes, num_flux_images).
     """
     plan = plan_flux_storyboard(engine, target_prompt, episode_data)
     shots = plan["shots"]
     opt_mode = plan["optical_mode"]
+    dur = float(episode_data["duration_sec"])
 
     images_uris: list[str] = []
     if opt_mode == "afterimage":
@@ -950,6 +1005,25 @@ def produce_flux_episode(
         for i, s in enumerate(shots):
             nearest = min(sorted_ok, key=lambda k: abs(k - i))
             s["img_idx"] = idx_to_uri_idx[nearest]
+
+    # Sync subtle cut-level Foley to actual visual cuts (non-fatal if remaster fails)
+    if callable(remaster_audio_fn):
+        cut_hits: list[dict[str, Any]] = []
+        if opt_mode == "troxler":
+            cut_hits.append({"time_sec": round(dur * 0.74, 3), "transition": "flash", "camera": "impact_punch"})
+            for s in shots[1:]:
+                if float(s.get("start_sec", 0.0)) > dur * 0.76:
+                    cut_hits.append({"time_sec": s["start_sec"], "transition": s.get("transition", "dissolve"), "camera": s.get("camera", "")})
+        elif opt_mode == "afterimage":
+            cut_hits.append({"time_sec": round(dur * 0.58, 3), "transition": "flash", "camera": "impact_punch"})
+        else:
+            for s in shots[1:]:
+                cut_hits.append({"time_sec": s["start_sec"], "transition": s.get("transition", "dissolve"), "camera": s.get("camera", "")})
+        if cut_hits:
+            try:
+                remaster_audio_fn(cut_hits)
+            except Exception as audio_err:
+                print(f"[CinemaFlux] Cut-SFX remaster warning (keeping base master): {audio_err}", flush=True)
 
     # Collect all emphasis words across beats for bold caption highlights
     emph_words: list[str] = []

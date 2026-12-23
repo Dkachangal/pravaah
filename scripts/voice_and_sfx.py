@@ -499,9 +499,10 @@ def build_mastered_soundtrack(
     out_wav_path: str,
     audio_mood: str = "dark_cinematic",
     seed: int = 42,
+    extra_hits: list[dict[str, Any]] | None = None,
 ) -> str:
     """
-    Synthesizes 48 kHz stereo cinematic ambient underscore + beat-synced Foley SFX,
+    Synthesizes 48 kHz stereo cinematic ambient underscore + beat- & cut-synced Foley SFX,
     sidechain-ducks smoothly under the neural narrator, and masters to -14 LUFS via FFmpeg.
     """
     dur = float(voice_data["duration_sec"])
@@ -557,10 +558,12 @@ def build_mastered_soundtrack(
     sfx_l = np.zeros(n_samples, dtype=np.float32)
     sfx_r = np.zeros(n_samples, dtype=np.float32)
     beats = voice_data.get("beats") or []
+    placed_times: list[float] = []
     for idx, beat in enumerate(beats):
         t_start = float(beat.get("start_sec", 0.0))
         t_end = float(beat.get("end_sec", t_start + 2.0))
         cue = str(beat.get("sfx") or "").lower()
+        placed_times.append(t_start)
         if idx == 0:
             _add_sfx_sub_drop(sfx_l, sfx_r, 0.01, amp=0.32, dur=0.62)
             _add_sfx_whoosh(sfx_l, sfx_r, 0.01, rng, amp=0.13, dur=0.26)
@@ -581,6 +584,36 @@ def build_mastered_soundtrack(
             _add_sfx_whoosh(sfx_l, sfx_r, max(0.0, t_start - 0.10), rng, amp=0.11)
         else:
             _add_sfx_whoosh(sfx_l, sfx_r, max(0.0, t_start - 0.10), rng, amp=0.13)
+
+    # 3b. Subtle cut-synced cinema Foley for every visual shot cut (e.g. CinemaFlux 6-8 rapid cuts)
+    cut_sfx_added = 0
+    for hit in (extra_hits or []):
+        if not isinstance(hit, dict):
+            continue
+        try:
+            t_cut = float(hit.get("time_sec", 0.0))
+        except Exception:
+            continue
+        if t_cut < 0.35 or t_cut >= dur - 0.15:
+            continue
+        if any(abs(t_cut - pt) < 0.35 for pt in placed_times):
+            continue
+        trans = str(hit.get("transition") or "dissolve").lower()
+        cam = str(hit.get("camera") or "").lower()
+        if trans == "flash" or cam == "impact_punch":
+            _add_sfx_sub_drop(sfx_l, sfx_r, t_cut, amp=0.17, dur=0.38)
+            _add_sfx_whoosh(sfx_l, sfx_r, max(0.0, t_cut - 0.10), rng, amp=0.10, dur=0.22)
+        elif trans == "glitch":
+            _add_sfx_tick(sfx_l, sfx_r, max(0.0, t_cut - 0.04), count=2, step_sec=0.055, amp=0.10)
+            _add_sfx_whoosh(sfx_l, sfx_r, max(0.0, t_cut - 0.08), rng, amp=0.09, dur=0.18)
+        elif trans == "whip_zoom":
+            _add_sfx_whoosh(sfx_l, sfx_r, max(0.0, t_cut - 0.11), rng, amp=0.13, dur=0.24)
+        else:
+            _add_sfx_whoosh(sfx_l, sfx_r, max(0.0, t_cut - 0.08), rng, amp=0.08, dur=0.22)
+        placed_times.append(t_cut)
+        cut_sfx_added += 1
+    if cut_sfx_added:
+        print(f"[VoiceStudio] Synced {cut_sfx_added} cut-level cinema Foley micro-hits across visual transitions", flush=True)
 
     # 4. Smooth sidechain voice ducking envelope (keeps narration crystal-clear!)
     win = int(0.14 * SAMPLE_RATE)

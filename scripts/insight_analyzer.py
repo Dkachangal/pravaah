@@ -919,6 +919,11 @@ def enrich_with_pravaah_metadata(state, channel_pair, yt_report, ig_report):
                 "on_screen_hook": p_spec.get("on_screen_hook", ""),
                 "audio_style": (p_spec.get("audio_spec") or {}).get("style", ""),
                 "scale_or_bpm": (p_spec.get("audio_spec") or {}).get("scale_or_bpm", ""),
+                "production_mode": item.get("production_mode") or p_spec.get("production_mode") or "",
+                "generation_mode": item.get("generation_mode") or "",
+                "pillar": item.get("pillar") or p_spec.get("pillar") or "",
+                "flux_shots": item.get("flux_shots"),
+                "hook_line": item.get("hook_line") or p_spec.get("hook_line") or "",
             }
             plats = item.get("platforms") if isinstance(item.get("platforms"), dict) else {}
             yt_id = (plats.get("youtube") or {}).get("youtube_video_id")
@@ -1190,7 +1195,21 @@ def _compute_platform_health(yt_data, ig_data):
 PAIR1_MIND_LAB_PIVOT_UTC = datetime(2026, 12, 21, 19, 45, 0, tzinfo=timezone.utc)
 
 
+def _is_pair1_cinema_flux(item):
+    meta = (item.get("pravaah_meta") or {}) if isinstance(item, dict) else {}
+    if str(meta.get("production_mode") or "").lower() == "cinema_flux_60fps":
+        return True
+    if "cinema_flux" in str(meta.get("generation_mode") or "").lower():
+        return True
+    try:
+        return int(meta.get("flux_shots") or 0) > 0
+    except Exception:
+        return False
+
+
 def _is_pair1_post_pivot(item, ts_key="published_at"):
+    if _is_pair1_cinema_flux(item):
+        return True
     meta = (item.get("pravaah_meta") or {}) if isinstance(item, dict) else {}
     if str(meta.get("production_mode") or "").lower() == "cinema_mind_60fps":
         return True
@@ -1207,6 +1226,39 @@ def _is_pair1_post_pivot(item, ts_key="published_at"):
         except Exception:
             pass
     return False
+
+
+def _pair1_era(item, ts_key="published_at"):
+    """3-era tag: cinema_flux_60fps (current photoreal FLUX engine) / post_pivot_2d (retired vector Mind Lab) / pre_pivot_legacy."""
+    if _is_pair1_cinema_flux(item):
+        return "cinema_flux_60fps"
+    if _is_pair1_post_pivot(item, ts_key):
+        return "post_pivot_2d"
+    return "pre_pivot_legacy"
+
+
+def _era_stats(items, views_key="views", ret_getter=None, dur_key=None):
+    n = len(items)
+    if not n:
+        return {"count": 0}
+    views = [float(i.get(views_key) or 0) for i in items]
+    likes = [float(i.get("likes") or 0) for i in items]
+    out = {
+        "count": n,
+        "total_views": int(sum(views)),
+        "avg_views": round(sum(views) / n, 1),
+        "max_views": int(max(views)),
+        "avg_likes": round(sum(likes) / n, 2),
+    }
+    if ret_getter:
+        rets = [float(r) for r in (ret_getter(i) for i in items) if r not in (None, "")]
+        if rets:
+            out["avg_retention_metric"] = round(sum(rets) / len(rets), 2)
+    if dur_key:
+        durs = [float(i.get(dur_key) or 0) for i in items if i.get(dur_key)]
+        if durs:
+            out["avg_duration_sec"] = round(sum(durs) / len(durs), 2)
+    return out
 
 
 def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
@@ -1229,20 +1281,59 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
         ret_getter=lambda m: m.get("avg_watch_time_sec"),
     )
     if channel_pair == "pair1":
-        p1_post_yt = [v for v in yt_videos if _is_pair1_post_pivot(v, "published_at")]
-        p1_pre_yt = [v for v in yt_videos if not _is_pair1_post_pivot(v, "published_at")]
-        p1_post_ig = [m for m in ig_media if _is_pair1_post_pivot(m, "timestamp")]
+        p1_flux_yt = [v for v in yt_videos if _pair1_era(v, "published_at") == "cinema_flux_60fps"]
+        p1_2d_yt = [v for v in yt_videos if _pair1_era(v, "published_at") == "post_pivot_2d"]
+        p1_pre_yt = [v for v in yt_videos if _pair1_era(v, "published_at") == "pre_pivot_legacy"]
+        p1_flux_ig = [m for m in ig_media if _pair1_era(m, "timestamp") == "cinema_flux_60fps"]
+        p1_2d_ig = [m for m in ig_media if _pair1_era(m, "timestamp") == "post_pivot_2d"]
+        p1_pre_ig = [m for m in ig_media if _pair1_era(m, "timestamp") == "pre_pivot_legacy"]
         duration_matrix = (
-            _compute_duration_matrix(p1_post_yt)
-            if p1_post_yt
-            else [{"note": "0 post-pivot Mind Lab YT uploads yet — DO NOT apply pre_pivot_legacy silent-physics 16-18s duration caps to voice-narrated Mind Lab episodes (natural 22-32s storytelling)."}]
+            _compute_duration_matrix(p1_flux_yt)
+            if p1_flux_yt
+            else [{"note": "0 cinema_flux_60fps YT uploads with metrics yet — DO NOT apply retired post_pivot_2d (26-32s) or pre_pivot_legacy (silent physics) duration rules to CinemaFlux 60fps (designed for tight 18-24s pacing)."}]
         )
         legacy_duration_matrix = _compute_duration_matrix(p1_pre_yt) if p1_pre_yt else []
         era_summary = {
             "pivot_utc": PAIR1_MIND_LAB_PIVOT_UTC.isoformat(),
-            "post_pivot_mind_lab_yt_count": len(p1_post_yt),
-            "post_pivot_mind_lab_ig_count": len(p1_post_ig),
+            "cinema_flux_60fps": {
+                "youtube": _era_stats(
+                    p1_flux_yt,
+                    ret_getter=lambda v: (v.get("analytics_window") or {}).get("avg_view_percentage"),
+                    dur_key="duration_sec",
+                ),
+                "instagram": _era_stats(
+                    p1_flux_ig,
+                    ret_getter=lambda m: m.get("avg_watch_time_sec"),
+                ),
+            },
+            "post_pivot_2d_retired": {
+                "youtube": _era_stats(
+                    p1_2d_yt,
+                    ret_getter=lambda v: (v.get("analytics_window") or {}).get("avg_view_percentage"),
+                    dur_key="duration_sec",
+                ),
+                "instagram": _era_stats(
+                    p1_2d_ig,
+                    ret_getter=lambda m: m.get("avg_watch_time_sec"),
+                ),
+            },
+            "pre_pivot_legacy_retired": {
+                "youtube": _era_stats(
+                    p1_pre_yt,
+                    ret_getter=lambda v: (v.get("analytics_window") or {}).get("avg_view_percentage"),
+                    dur_key="duration_sec",
+                ),
+                "instagram": _era_stats(
+                    p1_pre_ig,
+                    ret_getter=lambda m: m.get("avg_watch_time_sec"),
+                ),
+            },
+            "cinema_flux_yt_count": len(p1_flux_yt),
+            "cinema_flux_ig_count": len(p1_flux_ig),
+            "post_pivot_2d_yt_count": len(p1_2d_yt),
+            "post_pivot_2d_ig_count": len(p1_2d_ig),
             "pre_pivot_legacy_yt_count": len(p1_pre_yt),
+            "post_pivot_2d_duration_reference_only": _compute_duration_matrix(p1_2d_yt) if p1_2d_yt else [],
             "pre_pivot_legacy_duration_reference_only": legacy_duration_matrix,
         }
     else:
@@ -1271,7 +1362,7 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
             {
                 "id": v.get("youtube_video_id"),
                 "type": v.get("video_type"),
-                **({"era": "post_pivot_mind_lab" if _is_pair1_post_pivot(v, "published_at") else "pre_pivot_legacy"} if channel_pair == "pair1" else {}),
+                **({"era": _pair1_era(v, "published_at"), "engine": (v.get("pravaah_meta") or {}).get("production_mode") or ""} if channel_pair == "pair1" else {}),
                 "title": v.get("title"),
                 "pub_utc": str(v.get("published_at") or "")[:19],
                 "pub_ist": _parse_iso_to_ist(v.get("published_at")).strftime("%Y-%m-%d %H:%M IST") if _parse_iso_to_ist(v.get("published_at")) else "",
@@ -1303,7 +1394,7 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
             {
                 "id": m.get("instagram_media_id"),
                 "fmt": f"{m.get('media_product_type')}:{m.get('media_type')}",
-                **({"era": "post_pivot_mind_lab" if _is_pair1_post_pivot(m, "timestamp") else "pre_pivot_legacy"} if channel_pair == "pair1" else {}),
+                **({"era": _pair1_era(m, "timestamp"), "engine": (m.get("pravaah_meta") or {}).get("production_mode") or ""} if channel_pair == "pair1" else {}),
                 "pub_utc": str(m.get("timestamp") or "")[:19],
                 "pub_ist": _parse_iso_to_ist(m.get("timestamp")).strftime("%Y-%m-%d %H:%M IST") if _parse_iso_to_ist(m.get("timestamp")) else "",
                 "caption": str(m.get("caption") or "")[:90],
@@ -1337,7 +1428,7 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
     """Uses Gemini to derive strictly grounded, brutal cause-and-effect viral growth conclusions."""
     yt_digest, ig_digest, deterministic_matrices = _build_llm_digest(yt_data, ig_data, channel_pair=channel_pair)
     pair_label = (
-        "Pair 1 (The Human Mind Lab — Voice-Narrated 60fps Dark Psychology, Hidden Behavior & Interactive Mind Shorts - @loop.smooth)"
+        "Pair 1 (The Human Mind Lab — CinemaFlux 60fps Photorealistic FLUX AI Cinema Shorts: Dark Psychology, Hidden Behavior & Interactive Brain Tests - @loop.smooth)"
         if channel_pair == "pair1"
         else ("Pair 2 (Bouncy 3D harmonic particle-sheet wave & polyphonic ASMR - @balls.bouncy)" if channel_pair == "pair2" else channel_pair)
     )
@@ -1355,11 +1446,14 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
         )
 
     pair_rules = (
-        """PAIR 1 SPECIFIC CONSTRAINTS (@loop.smooth — THE HUMAN MIND LAB 60fps):
-- Pair 1 has PERMANENTLY PIVOTED away from silent physics/bouncing-ball loops to **Voice-Narrated 60 FPS Editorial Motion-Graphics Shorts about Dark Psychology, Hidden Human Behavior, Cognitive Biases, Neuroscience & Interactive Brain Tests** (`cinema_mind_60fps`, neural voiceover + word-synced karaoke captions + 48kHz cinema sound design).
-- STRICT ERA ISOLATION: Videos tagged `era="pre_pivot_legacy"` are RETIRED silent physics loops! NEVER apply `pre_pivot_legacy` duration rules (like "kill videos >22s" or "strictly 16-18s") to voice-narrated `cinema_mind_60fps` Mind Lab stories — narrated stories naturally run ~22-32s based on spoken pacing, and their optimal duration MUST be learned ONLY from `era="post_pivot_mind_lab"` uploads!
-- NEVER recommend silent bouncing-ball or physics-loop videos for Pair 1! Extract ONLY transferable IST posting-window & IG hook-caption insights from legacy data, and evaluate new `cinema_mind_60fps` pillars (`dark_psychology`, `interactive_mind_test`, `neuroscience_habit`, `social_body_language`, `cognitive_bias_paradox`) aggressively!
-- In `next_trend_analyzer_directive`, guide Pair 1's next viral human-mind angles, 0.5s personal spoken hooks, seamless end-to-start narrative loops, comment/share triggers, and natural voice/visual pacing backed by post-pivot views, AVP, comments, and shares."""
+        """PAIR 1 SPECIFIC CONSTRAINTS (@loop.smooth — THE HUMAN MIND LAB — CINEMAFLUX 60fps):
+- Pair 1 runs on the **CinemaFlux 60 FPS Photorealistic AI Cinema Engine** (`cinema_flux_60fps`): 6-8 bespoke moody FLUX.1-schnell cinema shots per short (plus authentic optical illusions like Troxler/afterimage for `interactive_mind_test`), razor-tight 18-24s pacing at +7% neural voiceover rate, word-synced karaoke captions, 48kHz cut-synced sound design, Frame-0 IG cover hooks, and seamless end-to-start visual loops.
+- STRICT 3-ERA ISOLATION (check `pair1_era_split` and each item's `era`):
+  1. `era="cinema_flux_60fps"`: THE ONLY ACTIVE PRODUCTION ENGINE. Learn optimal duration, retention, visual pacing, and hook performance ONLY from `cinema_flux_60fps` uploads!
+  2. `era="post_pivot_2d"`: RETIRED 2D editorial vector Mind Lab (was 26-32s). NEVER recommend 26-30s durations, 2D editorial vector animations, or `cinema_mind_60fps`!
+  3. `era="pre_pivot_legacy"`: RETIRED silent physics/bouncing-ball loops. NEVER recommend silent physics loops!
+- From retired eras (`post_pivot_2d` and `pre_pivot_legacy`), extract ONLY transferable IST posting windows and human-mind topic/comment insights.
+- In `next_trend_analyzer_directive` and `creative_experiments`, guide Pair 1's next viral CinemaFlux 60fps episodes (18-24s, 6-8 photorealistic shots, sub-1s personal spoken hook, real optical tests or visceral dark psychology/cognitive bias reveals, debate/comment triggers, seamless loop endings) strictly grounded in `cinema_flux_60fps` data (or clearly state when CinemaFlux sample size is still early)."""
         if channel_pair == "pair1"
         else """PAIR 2 SPECIFIC CONSTRAINTS (@balls.bouncy — EXTENDED UNIQUENESS LAW):
 - Pair 2 has 18 visual themes (`classic`, `neon-night`, `synthwave`, `candy`, `ocean`, `galaxy`, `sunset`, `forest`, `lava`, `ice`, `gold`, `pastel`, `monochrome`, `cyberpunk`, `aurora-ice`, `volcanic`, `emerald-matrix`, `vapor-sunset`), 33+ shapes + custom polygons, and 30 sound materials (including 10 deep jelly & tactile ASMR materials: `jelly`, `mochi`, `slime`, `handpan`, `bongo`, `tongue-drum`, `velvet`, `raindrop`, `bamboo`, `sub-marimba`, plus `rubber`, `bubble`, `thock`, `drum`, `boing`, `felt`, `marimba`, `wood`, `water`, `kalimba`, `piano`).
@@ -1413,7 +1507,7 @@ Return ONLY valid JSON matching this exact schema:
   "winning_formulas": ["Specific proven visual + audio + hook + timing patterns backed by numbers (transferable traits, never locking Pair 2 to 1-2 themes/shapes)"],
   "kill_list": ["Specific visual styles, themes, durations, or posting habits proven weak — STOP immediately"],
   "creative_experiments": ["2-3 concrete, totally fresh viral experiments to run next (zero similarity to past flops or repeats)"],
-  "next_trend_analyzer_directive": "One dense, concrete creative + audio + hook + duration directive for upcoming content generation that strictly honors Pair 1 Cinema-2D v3 or Pair 2 10-theme/15-shape uniqueness",
+  "next_trend_analyzer_directive": "One dense, concrete creative + audio + hook + duration directive for upcoming content generation that strictly honors Pair 1 CinemaFlux 60fps (18-24s photorealistic Mind Lab) or Pair 2 10-theme/15-shape uniqueness",
   "whatsapp_brief_for_dk": "3-4 crisp, candid human sentences with exact verified numbers, best IST timing insight, and the next strategic pivot for DK"
 }}
 """
