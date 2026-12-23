@@ -338,10 +338,20 @@ def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_
         yt_description = f"{yt_body}\n\n{' '.join(yt_all_tags)}".strip()[:4900]
     else:
         yt_desc_parts = [clean_title]
-        if base_caption and base_caption.lower() != clean_title.lower() and not base_caption.lower().startswith(clean_title.lower()[:32]):
-            yt_desc_parts.append(base_caption)
-        if hook and hook.lower() not in clean_title.lower() and hook.lower() not in base_caption.lower():
-            yt_desc_parts.append(f"Loop focus: {hook}")
+        if str(channel_pair or "pair1").lower() == "pair1":
+            spoken_hook = str(prompt_rec.get("hook_line") or "").strip()
+            debate_q = str(prompt_rec.get("debate_question") or "").strip()
+            if spoken_hook and spoken_hook.lower() not in clean_title.lower():
+                yt_desc_parts.append(spoken_hook)
+            if base_caption and base_caption.lower() != clean_title.lower() and not base_caption.lower().startswith(clean_title.lower()[:32]):
+                yt_desc_parts.append(base_caption)
+            elif debate_q and debate_q.lower() not in clean_title.lower():
+                yt_desc_parts.append(debate_q)
+        else:
+            if base_caption and base_caption.lower() != clean_title.lower() and not base_caption.lower().startswith(clean_title.lower()[:32]):
+                yt_desc_parts.append(base_caption)
+            if hook and hook.lower() not in clean_title.lower() and hook.lower() not in base_caption.lower():
+                yt_desc_parts.append(f"Loop focus: {hook}")
         if hashtag_line:
             yt_desc_parts.append(hashtag_line)
         yt_description = "\n\n".join(yt_desc_parts)[:4900]
@@ -380,7 +390,13 @@ def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_
             ig_parts.append(".\n.\n" + " ".join(ig_tags))
         ig_caption = "\n\n".join(ig_parts)[:2150]
 
-    plain_tags = [t.lstrip("#") for t in hashtags][:20]
+    plain_tags = [t.lstrip("#") for t in hashtags]
+    if str(channel_pair or "pair1").lower() == "pair1":
+        pillar = str(prompt_rec.get("pillar") or "").replace("_", " ").strip()
+        for kw in [pillar, "psychology facts", "human behavior", "dark psychology", "mindset", "shorts"]:
+            if kw and kw.lower() not in {x.lower() for x in plain_tags}:
+                plain_tags.append(kw)
+    plain_tags = plain_tags[:20]
 
     return {
         "yt_title": yt_title,
@@ -487,7 +503,7 @@ def upload_to_youtube_shorts(file_path, yt_tok, meta, privacy_status="public", c
     }
 
 
-def upload_to_instagram_reels(file_path, ig_user_id, ig_access_token, meta):
+def upload_to_instagram_reels(file_path, ig_user_id, ig_access_token, meta, channel_pair="pair1"):
     if not ig_user_id or not ig_access_token:
         raise RuntimeError("Missing IG_USER_ID or IG_ACCESS_TOKEN for this channel pair.")
 
@@ -495,15 +511,19 @@ def upload_to_instagram_reels(file_path, ig_user_id, ig_access_token, meta):
     graph_host = URL_IG_GRAPH if is_ig_login else URL_FB_GRAPH
     graph_base = f"{graph_host}/{IG_API_VERSION}"
 
+    ig_payload = {
+        "media_type": "REELS",
+        "upload_type": "resumable",
+        "caption": meta["ig_caption"],
+        "share_to_feed": "true",
+        "access_token": ig_access_token,
+    }
+    if str(channel_pair or "pair1").strip().lower() == "pair1":
+        ig_payload["thumb_offset"] = "0"
+
     create_res = requests.post(
         f"{graph_base}/{ig_user_id}/media",
-        data={
-            "media_type": "REELS",
-            "upload_type": "resumable",
-            "caption": meta["ig_caption"],
-            "share_to_feed": "true",
-            "access_token": ig_access_token,
-        },
+        data=ig_payload,
         timeout=30,
     )
     if create_res.status_code not in (200, 201):
@@ -842,6 +862,7 @@ def main():
                         ig_user_id=creds["ig_user_id"],
                         ig_access_token=creds["ig_access_token"],
                         meta=meta,
+                        channel_pair=args.channel_pair,
                     )
                     print(f"[Uploader] Instagram published: {results['instagram']['url']}", flush=True)
                 except Exception as ig_err:

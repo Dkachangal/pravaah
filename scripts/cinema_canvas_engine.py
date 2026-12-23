@@ -366,6 +366,7 @@ NON-NEGOTIABLE CINEMA DIRECTIVES (HOW THIS HITS 1M+ VIEWS):
    - Top progress bar: ALWAYS call `kit.drawProgressBar(ctx, t, duration, data.accent)` and `kit.drawVignette(ctx, 0.52)`.
 4. **ZERO RUNTIME BUGS**: Guard array indices (`beats[idx] || beats[beats.length - 1]`), never divide by zero, never pass negative radii to `ctx.arc()`, never use external URLs/images/fetch.
 5. **SEAMLESS VISUAL LOOP**: In the final 0.35s, smoothly ease camera zoom/alpha toward the opening mood so the loop back to `t = 0` feels hypnotic!
+6. **AUTHENTIC OPTICAL-ILLUSION INTEGRITY**: If the episode is an `interactive_mind_test` (such as Troxler fading), NEVER cheat by fading the peripheral blobs' opacity to 0% in JavaScript! Keep the fixation crosshair rock-steady and the soft Gaussian-feathered peripheral orbs completely stationary at steady soft opacity so the viewer's REAL retinal neural adaptation makes them vanish!
 
 RESPONSE FORMAT:
 First output ONE concise line:

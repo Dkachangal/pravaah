@@ -106,13 +106,24 @@ def _recent_published_targets(state, pair, explicit_yt_id="", explicit_ig_id="",
         except Exception:
             return True
 
+    def _ts_epoch(ts_str):
+        if not ts_str:
+            return 0.0
+        try:
+            return datetime.fromisoformat(str(ts_str).replace("Z", "+00:00")).timestamp()
+        except Exception:
+            return 0.0
+
     if pair == "pair1":
         room = (state.get("store_room") or {}).get("pair1") or []
-        for v in reversed(room):
-            if not isinstance(v, dict) or v.get("status") not in ("published", "partial_published"):
-                continue
-            if not _recent_enough(v.get("published_at")):
-                continue
+        pub_p1 = [
+            v for v in room
+            if isinstance(v, dict)
+            and v.get("status") in ("published", "partial_published")
+            and _recent_enough(v.get("published_at"))
+        ]
+        pub_p1.sort(key=lambda v: _ts_epoch(v.get("published_at")), reverse=True)
+        for v in pub_p1:
             plats = v.get("platforms") or {}
             yt_id = (plats.get("youtube") or {}).get("youtube_video_id") or ""
             ig_id = (plats.get("instagram") or {}).get("instagram_media_id") or ""
@@ -124,11 +135,14 @@ def _recent_published_targets(state, pair, explicit_yt_id="", explicit_ig_id="",
                 _add_ig(ig_id, title, cap)
     elif pair == "pair2":
         hist = state.get("bouncy_history") or []
-        for v in reversed(hist):
-            if not isinstance(v, dict):
-                continue
-            if not _recent_enough(v.get("published_at_utc")):
-                continue
+        pub_p2 = [
+            v for v in hist
+            if isinstance(v, dict)
+            and (v.get("yt_video_id") or v.get("ig_media_id"))
+            and _recent_enough(v.get("published_at_utc") or v.get("uploaded_at") or v.get("published_at"))
+        ]
+        pub_p2.sort(key=lambda v: _ts_epoch(v.get("published_at_utc") or v.get("uploaded_at") or v.get("published_at")), reverse=True)
+        for v in pub_p2:
             title = v.get("title") or v.get("id") or ""
             cap = v.get("caption") or ""
             if v.get("yt_video_id"):
@@ -145,7 +159,7 @@ def _recent_published_targets(state, pair, explicit_yt_id="", explicit_ig_id="",
         if isinstance(m, dict) and m.get("id"):
             _add_ig(m["id"], m.get("caption") or m["id"], m.get("caption") or "")
 
-    return yt_targets[:6], ig_targets[:6]
+    return yt_targets[:8], ig_targets[:8]
 
 
 def _generate_first_comment(engine, pair, platform, title, caption):
@@ -210,12 +224,11 @@ def engage_youtube(pair, yt_targets, commented_ids, replied_ids, engine, mode, b
 
     # 1. Seed first comment on freshly published Shorts (only top 2 newest uncommented)
     if mode in ("auto", "post_first_comment") and budget["left"] > 0:
-        for t in yt_targets[:2]:
+        uncommented_yt = [t for t in yt_targets if f"yt:{t['id']}" not in commented_ids][:2]
+        for t in uncommented_yt:
             if budget["left"] <= 0:
                 break
             cid_key = f"yt:{t['id']}"
-            if cid_key in commented_ids:
-                continue
             try:
                 # Check if our channel already commented on this video
                 lst = requests.get(
@@ -327,12 +340,11 @@ def engage_instagram(pair, ig_targets, commented_ids, replied_ids, engine, mode,
 
     # 1. Seed first comment on freshly published Reels (top 2 newest uncommented)
     if mode in ("auto", "post_first_comment") and budget["left"] > 0:
-        for t in ig_targets[:2]:
+        uncommented_ig = [t for t in ig_targets if f"ig:{t['id']}" not in commented_ids][:2]
+        for t in uncommented_ig:
             if budget["left"] <= 0:
                 break
             cid_key = f"ig:{t['id']}"
-            if cid_key in commented_ids:
-                continue
             try:
                 lst = requests.get(
                     f"{base}/{t['id']}/comments",

@@ -582,7 +582,7 @@ def main():
         concept_title = str(target_prompt.get("concept_title") or prompt_id)
         prod_mode = str(target_prompt.get("production_mode") or "").strip().lower()
         use_cinema_mind = (
-            prod_mode == "cinema_mind_60fps"
+            prod_mode in ("cinema_mind_60fps", "cinema_flux_60fps")
             or isinstance(target_prompt.get("script_beats"), list)
             or (args.channel_pair == "pair1" and prod_mode != "flat_2d_physics_60fps")
         )
@@ -604,9 +604,11 @@ def main():
             try:
                 from scripts import voice_and_sfx as vs
                 from scripts import cinema_canvas_engine as cce
+                from scripts import cinema_flux_engine as cfe
             except ModuleNotFoundError:
                 import voice_and_sfx as vs
                 import cinema_canvas_engine as cce
+                import cinema_flux_engine as cfe
 
             print(f"[VideoGen] CINEMA MIND LAB 60fps | Pair={args.channel_pair} | Prompt='{prompt_id}' ({concept_title})", flush=True)
 
@@ -615,14 +617,14 @@ def main():
             if not isinstance(script_beats, list) or len(script_beats) < 2:
                 print("[VideoGen] Blueprint missing script_beats — invoking Gemini Scriptwriter...", flush=True)
                 script_prompt = f"""You are a 10M-view Short-Form Behavioral Psychology Scriptwriter.
-Turn this concept into a tight 4-beat spoken script (60-78 words total, seamless end-to-start loop):
+Turn this concept into a razor-sharp 4-beat spoken script (48-66 words total, ~18-24s, seamless end-to-start loop):
 CONCEPT: {concept_title}
 HOOK: {target_prompt.get("hook_line") or target_prompt.get("caption") or concept_title}
 Return ONLY valid JSON:
-{{"voice_persona":"andrew|brian|christopher|steffan|ava|emma|ryan|william","audio_mood":"dark_cinematic|hypnotic_pulse|tension_thriller|warm_reflective|neon_mystery|focus_tick","badge":"2-4 WORD PILL","debate_question":"short comment-trigger question","script_beats":[{{"id":"hook","spoken":"...","visual_cue":"...","sfx":"sub_drop","emphasis_words":["..."],"mood":"hook"}}]}}"""
+{{"voice_persona":"andrew|brian|christopher|steffan|ava|emma|ryan|william","voice_rate":"+7%","audio_mood":"dark_cinematic|hypnotic_pulse|tension_thriller|warm_reflective|neon_mystery|focus_tick","badge":"2-4 WORD PILL","debate_question":"short comment-trigger question","script_beats":[{{"id":"hook","spoken":"...","visual_cue":"...","sfx":"sub_drop","emphasis_words":["..."],"mood":"hook"}}]}}"""
                 gen_s = engine.generate_json(script_prompt, use_search=False, temperature=0.65, timeout=90)
                 script_beats = gen_s.get("script_beats") or []
-                for fk in ("voice_persona", "audio_mood", "badge", "debate_question"):
+                for fk in ("voice_persona", "voice_rate", "audio_mood", "badge", "debate_question"):
                     if gen_s.get(fk) and not target_prompt.get(fk):
                         target_prompt[fk] = gen_s[fk]
 
@@ -631,7 +633,7 @@ Return ONLY valid JSON:
                 script_beats=script_beats,
                 out_voice_mp3=voice_mp3,
                 voice_hint=str(target_prompt.get("voice_persona") or "andrew"),
-                rate=str(target_prompt.get("voice_rate") or ""),
+                rate=str(target_prompt.get("voice_rate") or "+7%"),
             )
             audio_mood = str(target_prompt.get("audio_mood") or "dark_cinematic")
             vs.build_mastered_soundtrack(
@@ -644,6 +646,8 @@ Return ONLY valid JSON:
             vdir = target_prompt.get("visual_direction") if isinstance(target_prompt.get("visual_direction"), dict) else {}
             episode_data = {
                 "title": concept_title,
+                "pillar": str(target_prompt.get("pillar") or "dark_psychology"),
+                "hook_line": str(target_prompt.get("hook_line") or ""),
                 "badge": str(target_prompt.get("badge") or f"MIND LAB · {str(target_prompt.get('pillar') or 'PSYCHOLOGY').replace('_', ' ').upper()}")[:34],
                 "accent": str(vdir.get("accent") or "#38bdf8"),
                 "accent2": str(vdir.get("accent2") or "#a855f7"),
@@ -654,30 +658,57 @@ Return ONLY valid JSON:
                 "debate_question": str(target_prompt.get("debate_question") or "Did you recognize yourself in this?"),
             }
 
-            scene_js, director_notes, attempt_used = cce.generate_episode_scene_js(
-                engine=engine,
-                target_prompt=target_prompt,
-                episode_data=episode_data,
-                insight_context=insight_ctx,
-                self_rules=self_rules,
-            )
-            with open(js_scene_path, "w", encoding="utf-8") as jf:
-                jf.write(scene_js)
+            flux_ok = False
+            n_flux_shots = 0
+            if worker_url and callback_secret and os.getenv("FORCE_CINEMA_KIT_2D") != "1":
+                try:
+                    print("[VideoGen] Launching CinemaFlux 60 FPS Photorealistic AI Cinema Studio (FLUX.1-schnell)...", flush=True)
+                    render_meta, director_notes, n_flux_shots = cfe.produce_flux_episode(
+                        engine=engine,
+                        target_prompt=target_prompt,
+                        episode_data=episode_data,
+                        mastered_wav_path=wav_path,
+                        out_mp4_path=final_video_path,
+                        worker_url=worker_url,
+                        callback_secret=callback_secret,
+                    )
+                    duration_sec = round(float(render_meta.get("duration_sec") or voice_data["duration_sec"]), 2)
+                    gen_mode = f"cinema_flux_60fps_{n_flux_shots}shots"
+                    prod_mode_out = "cinema_flux_60fps"
+                    flux_ok = True
+                except Exception as flux_err:
+                    print(f"[VideoGen] CinemaFlux fallback -> CinemaKit v2 ({flux_err})", flush=True)
 
-            render_meta = cce.render_episode_mp4(
-                scene_js=scene_js,
-                episode_data=episode_data,
-                mastered_wav_path=wav_path,
-                out_mp4_path=final_video_path,
-            )
-            duration_sec = round(float(render_meta.get("duration_sec") or voice_data["duration_sec"]), 2)
-            gen_mode = f"cinema_mind_60fps_attempt_{attempt_used}"
+            if not flux_ok:
+                scene_js, director_notes, attempt_used = cce.generate_episode_scene_js(
+                    engine=engine,
+                    target_prompt=target_prompt,
+                    episode_data=episode_data,
+                    insight_context=insight_ctx,
+                    self_rules=self_rules,
+                )
+                with open(js_scene_path, "w", encoding="utf-8") as jf:
+                    jf.write(scene_js)
+
+                render_meta = cce.render_episode_mp4(
+                    scene_js=scene_js,
+                    episode_data=episode_data,
+                    mastered_wav_path=wav_path,
+                    out_mp4_path=final_video_path,
+                )
+                duration_sec = round(float(render_meta.get("duration_sec") or voice_data["duration_sec"]), 2)
+                gen_mode = f"cinema_mind_60fps_attempt_{attempt_used}"
+                prod_mode_out = "cinema_mind_60fps"
+
             extra_record_fields = {
-                "production_mode": "cinema_mind_60fps",
+                "production_mode": prod_mode_out,
                 "pillar": str(target_prompt.get("pillar") or "dark_psychology"),
                 "voice": voice_data["voice"],
                 "audio_mood": audio_mood,
                 "word_count": len(voice_data["words"]),
+                "hook_line": str(target_prompt.get("hook_line") or "")[:200],
+                "debate_question": str(target_prompt.get("debate_question") or "")[:180],
+                "flux_shots": n_flux_shots,
             }
         else:
             duration_sec = clamp_int(target_prompt.get("duration_sec", 18), 14, 22)
