@@ -1283,9 +1283,9 @@ Return ONLY ONE valid JSON object — no markdown, no extra prose."""
         prompt = base_prompt
         if last_err:
             prompt += f"\n\nPREVIOUS ATTEMPT REJECTED ({last_err}). Fix the mathematical coordinates/contour and return a completely distinct, well-formed closed JSON spec!"
-        raw_text = engine.generate_content(prompt, temperature=0.72 if attempt == 1 else 0.85, max_tokens=2400)
+        raw_obj = engine.generate_json(prompt, temperature=0.72 if attempt == 1 else 0.85, timeout=140)
         try:
-            parsed = _extract_json_obj(raw_text)
+            parsed = raw_obj if isinstance(raw_obj, dict) else _extract_json_obj(str(raw_obj))
             spec = normalize_harmonic_spec(parsed)
             dense_contour, metrics = normalize_and_validate_contour(spec["shape"])
 
@@ -1313,16 +1313,16 @@ Return ONLY ONE valid JSON object — no markdown, no extra prose."""
 
             # Fast Gemini Vision QA check on 4-panel preview (fail-open on transient API error)
             try:
-                if hasattr(engine, "generate_with_image"):
-                    v_res = engine.generate_with_image(
+                if hasattr(engine, "generate_vision_json"):
+                    vj = engine.generate_vision_json(
                         "Inspect this 4-frame contact sheet (start, mid-wave, late-wave, lights-out neon finale) of a 3D harmonic bead sculpture short. "
                         "Reply ONLY JSON: {\"pass\": true|false, \"reason\": \"short note\"}. "
                         "Fail ONLY if the shape is tangled/broken, clipped off screen, or invisible against the background.",
-                        b64_sheet,
-                        mime_type="image/jpeg",
+                        inline_images=[{"mime_type": "image/jpeg", "data": b64_sheet}],
+                        temperature=0.25,
+                        timeout=90,
                     )
-                    vj = _extract_json_obj(v_res)
-                    if vj.get("pass") is False and attempt < 3:
+                    if isinstance(vj, dict) and vj.get("pass") is False and attempt < 3:
                         last_err = f"Vision QA rejected visual framing: {vj.get('reason')}"
                         print(f"[HarmonicQA] Attempt {attempt} Vision QA retry: {last_err}", flush=True)
                         continue
