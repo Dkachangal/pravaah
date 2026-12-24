@@ -243,7 +243,7 @@ def _is_weak_yt_title(title):
     t = str(title or "").strip()
     if not t or len(t) < 12:
         return True
-    return bool(re.search(r"\b(the\s+secret\s+mind\s+trick|this\s+psychological\s+trick|mind\s+trick\s+that|hypnotic\s+visual\s+loop)\b", t, flags=re.I))
+    return bool(re.search(r"\b(the\s+secret\s+mind\s+trick|this\s+psychological\s+trick|mind\s+trick\s+that|hypnotic\s+visual\s+loop|oddly\s+satisfying\s+video\s*#?\d*)\b", t, flags=re.I))
 
 
 def _synthesize_native_packaging(concept, base_caption, prompt_rec, hashtags, channel_pair):
@@ -252,29 +252,27 @@ def _synthesize_native_packaging(concept, base_caption, prompt_rec, hashtags, ch
         return None
     try:
         engine = GeminiEngine()
-        visual_spec = prompt_rec.get("visual_spec") if isinstance(prompt_rec.get("visual_spec"), dict) else {}
-        visual_dir = prompt_rec.get("visual_direction") if isinstance(prompt_rec.get("visual_direction"), dict) else {}
-        hook_line = str(prompt_rec.get("hook_line") or prompt_rec.get("screen_heading") or "")
-        debate_q = str(prompt_rec.get("debate_question") or "")
-        pillar = str(prompt_rec.get("pillar") or "human psychology & mind")
-        prompt = f"""You are an elite viral short-form packaging strategist for {channel_pair} (@loop.smooth — The Human Mind Lab).
-Craft platform-native, high-engagement metadata for this exact 60fps CinemaFlux episode:
+        brief = prompt_rec.get("scene_brief") if isinstance(prompt_rec.get("scene_brief"), dict) else {}
+        hook_line = str(prompt_rec.get("hook_text") or prompt_rec.get("hook_line") or "")
+        dna = prompt_rec.get("dna") or prompt_rec.get("dna_intent") or {}
+        prompt = f"""You are an elite viral short-form packaging strategist for {channel_pair} (@loop.smooth — Satisfy Lab: 60fps Oddly-Satisfying Physics & Musical ASMR).
+Craft platform-native, high-engagement metadata for this exact 60fps procedural physics Short:
 - CONCEPT TITLE: {concept}
-- PILLAR / ANGLE: {pillar}
+- ARCHETYPE / MECHANISM: {str(brief.get("mechanism") or dna.get("archetype") or "")[:240]}
 - OPENING HOOK: {hook_line or "(none)"}
-- DEBATE / COMMENT QUESTION: {debate_q or "(none)"}
-- VISUAL DIRECTION: {str(visual_dir.get("visual_arc") or visual_spec.get("scene_concept") or "")[:240]}
+- SOUND DESIGN: {str(brief.get("sound_idea") or dna.get("sound_material") or "")[:160]}
+- PAYOFF: {str(brief.get("payoff") or "")[:180]}
 - EXISTING DRAFT CAPTION: {base_caption[:260]}
 - HASHTAGS: {" ".join(hashtags[:10])}
 
 STRICT RULES:
-1. BANNED CLICHES: NEVER write "Send this to someone who needs a brain reset" OR generic flatline titles like "The Secret Mind Trick..."!
+1. BANNED CLICHES: NEVER write "Send this to someone who needs a brain reset" OR generic filler like "Oddly Satisfying Video #1" or "Hypnotic Visual Loop"!
 2. YouTube Shorts (`yt_title`, `yt_description`):
-   - `yt_title`: <= 78 chars, concrete action/curiosity hook faithful to this exact episode (e.g. "Why Prices Trick Your Brain Into Choosing the Middle Option #Shorts" or "Stare at This Spiral — Then Look at the Still Photo #Shorts"), ending with `#Shorts`.
-   - `yt_description`: 1-2 short punchy lines + a sharp personal viewer question + clean hashtags.
+   - `yt_title`: <= 70 chars, concrete sensory curiosity or tension hook faithful to this contraption (e.g. "Wait Until The Gate Drops On 150 Marbles #Shorts" or "Watch This Marble Run Play A Song #Shorts"), ending with `#Shorts`.
+   - `yt_description`: 1-2 short punchy lines + a playful viewer question + clean hashtags.
 3. Instagram Reels (`ig_caption`):
    - Strictly ZERO `#Shorts` or `#Short` anywhere!
-   - Open on Line 1 (<75 chars) with a sharp personal question or mirror challenge tailored to THIS exact episode (drives real comments & shares). Put hashtags ONCE at the end (no duplicate hashtag blocks).
+   - Open on Line 1 (<75 chars) with a sharp, playful question or prediction challenge tailored to THIS contraption (e.g. "Rate that sound 1–10 — which bin fills up first?"). Put hashtags ONCE at the end.
 
 Return ONLY valid JSON:
 {{"yt_title": "...", "yt_description": "...", "ig_caption": "..."}}"""
@@ -402,8 +400,8 @@ def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_
 
     plain_tags = [t.lstrip("#") for t in hashtags]
     if str(channel_pair or "pair1").lower() == "pair1":
-        pillar = str(prompt_rec.get("pillar") or "").replace("_", " ").strip()
-        for kw in [pillar, "psychology facts", "human behavior", "dark psychology", "mindset", "shorts"]:
+        arch = str((prompt_rec.get("dna") or prompt_rec.get("dna_intent") or {}).get("archetype") or "").replace("_", " ").strip()
+        for kw in [arch, "oddly satisfying", "satisfying video", "physics simulation", "asmr sounds", "marble run", "shorts"]:
             if kw and kw.lower() not in {x.lower() for x in plain_tags}:
                 plain_tags.append(kw)
     plain_tags = plain_tags[:20]
@@ -692,25 +690,16 @@ def select_target_video(state, channel_pair, video_id="", prompt_id="", drive_fi
 
     if target is None:
         if channel_pair == "pair1":
-            def _is_flux(it):
+            def _is_satisfy(it):
                 return (
-                    str(it.get("production_mode") or "").lower() == "cinema_flux_60fps"
-                    or "cinema_flux" in str(it.get("generation_mode") or "").lower()
-                )
-            def _is_mind(it):
-                return (
-                    _is_flux(it)
-                    or str(it.get("production_mode") or "").lower() == "cinema_mind_60fps"
-                    or "cinema_mind" in str(it.get("generation_mode") or "").lower()
+                    str(it.get("production_mode") or "").lower() == "satisfy_sim_60fps"
+                    or "satisfy_sim" in str(it.get("generation_mode") or "").lower()
+                    or str(it.get("pillar") or "").lower() == "satisfy_physics"
                 )
             for status_pref in ("publishing", "ready_in_drive", "partial_published"):
-                cands = [it for it in store_room if isinstance(it, dict) and it.get("status") == status_pref]
+                cands = [it for it in store_room if isinstance(it, dict) and it.get("status") == status_pref and _is_satisfy(it)]
                 if cands:
-                    target = dict(
-                        next((it for it in cands if _is_flux(it)), None)
-                        or next((it for it in cands if _is_mind(it)), None)
-                        or cands[0]
-                    )
+                    target = dict(cands[0])
                     break
         else:
             for status_pref in ("publishing", "ready_in_drive", "partial_published"):
@@ -928,6 +917,8 @@ def main():
         except Exception as list_err:
             print(f"[Uploader Drive List WARNING] {list_err}", file=sys.stderr, flush=True)
 
+        yt_res = results.get("youtube") if isinstance(results.get("youtube"), dict) else {}
+        ig_res = results.get("instagram") if isinstance(results.get("instagram"), dict) else {}
         publish_record = {
             "video_id": video_id,
             "prompt_id": prompt_id,
@@ -940,9 +931,16 @@ def main():
             "caption": meta["ig_caption"],
             "hashtags": meta["hashtags"],
             "platforms": results,
+            "yt_video_id": yt_res.get("youtube_video_id") or "",
+            "ig_media_id": ig_res.get("instagram_media_id") or "",
             "status": overall_status,
             "published_at": datetime.now(timezone.utc).isoformat(),
         }
+        if isinstance(video_rec, dict):
+            if video_rec.get("archetype"):
+                publish_record["archetype"] = video_rec["archetype"]
+            if isinstance(video_rec.get("dna"), dict):
+                publish_record["dna"] = video_rec["dna"]
         if drive_delete_error:
             publish_record["drive_delete_error"] = drive_delete_error
 

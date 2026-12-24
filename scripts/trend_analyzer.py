@@ -63,12 +63,15 @@ def derive_search_terms(niche):
     queries = [f"{core} shorts"]
     if len(t) >= 2:
         queries.append(f"{' '.join(t[:2])} #shorts")
-    if len(t) >= 3:
+    if any(w in str(niche).lower() for w in ("satisfy", "physics", "marble", "plinko", "ring", "ball")):
+        queries.extend(["oddly satisfying ball physics shorts", "marble run satisfying asmr #shorts", "rotating ring ball escape satisfying shorts"])
+    elif len(t) >= 3:
         tail = t[1:4]
         queries.append(" ".join(tail) + " viral shorts")
-    tags = [a + b for a, b in zip(t, t[1:])]
+    tags = ["oddlysatisfying", "satisfying", "marblerun", "physicssimulation", "asmrsounds"]
+    tags += [a + b for a, b in zip(t, t[1:])]
     tags += [w for w in t if w != "oddly" and len(w) >= 4]
-    return list(dict.fromkeys(queries))[:3], list(dict.fromkeys(tags)) or ["trending"]
+    return list(dict.fromkeys(queries))[:4], list(dict.fromkeys(tags))[:8] or ["oddlysatisfying"]
 
 
 # ---------------------------------------------------------------- YouTube
@@ -370,7 +373,8 @@ def valid(d):
         isinstance(p, dict)
         and p.get("concept_title")
         and (
-            (isinstance(p.get("script_beats"), list) and len(p["script_beats"]) >= 2)
+            (isinstance(p.get("scene_brief"), dict) and bool(p["scene_brief"].get("mechanism")))
+            or (isinstance(p.get("script_beats"), list) and len(p["script_beats"]) >= 2)
             or p.get("visual_direction")
             or p.get("visual_spec")
         )
@@ -542,24 +546,47 @@ def _is_semantic_duplicate(cur_sig, prev_sig):
 
 
 def _filter_novel_prompts(prompts, existing_records):
-    """Filters out prompts that recycle any prior or sibling Pair 1 topic via Overlap-Coefficient & slug-stem matching."""
+    """Filters out prompts that recycle any prior/sibling Pair 1 concept, archetype, or DNA combo."""
+    try:
+        from scripts.satisfy_dna import dna_too_similar
+    except ModuleNotFoundError:
+        from satisfy_dna import dna_too_similar
+
     seen_sigs = [_record_signature(r) for r in (existing_records or []) if r]
+    seen_dnas = []
+    for r in (existing_records or []):
+        if isinstance(r, dict):
+            d = r.get("dna") or r.get("dna_intent")
+            if isinstance(d, dict) and d:
+                seen_dnas.append((d, str(r.get("concept_title") or r.get("prompt_id") or "")))
+            elif r.get("archetype"):
+                seen_dnas.append(({"archetype": r.get("archetype")}, str(r.get("concept_title") or r.get("prompt_id") or "")))
+
     out, rejected = [], []
     for p in prompts or []:
         if not isinstance(p, dict) or not p.get("concept_title"):
             continue
         cur_sig = _record_signature(p)
+        cur_dna = p.get("dna_intent") if isinstance(p.get("dna_intent"), dict) else {}
         dup_reason = ""
         for prev in seen_sigs:
             is_dup, why = _is_semantic_duplicate(cur_sig, prev)
             if is_dup:
                 dup_reason = f"{why} vs '{prev['label']}'"
                 break
+        if not dup_reason and cur_dna:
+            for prev_dna, prev_lbl in seen_dnas:
+                sim, why = dna_too_similar(cur_dna, prev_dna)
+                if sim:
+                    dup_reason = f"DNA repeat ({why}) vs '{prev_lbl}'"
+                    break
         if dup_reason:
             log(f"[TrendAnalyzer] Filtered duplicate concept '{p.get('concept_title')}': {dup_reason}")
             rejected.append(f"{p.get('concept_title')} ({dup_reason})")
             continue
         seen_sigs.append(cur_sig)
+        if cur_dna:
+            seen_dnas.append((cur_dna, str(p.get("concept_title"))))
         out.append(p)
     return out, rejected
 
@@ -582,16 +609,28 @@ def _post_callback(worker, secret, payload):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--channel-pair", default=env("INPUT_CHANNEL_PAIR") or "pair1")
-    ap.add_argument("--niche", default=env("INPUT_NICHE") or "dark psychology, hidden human behavior, cognitive biases, neuroscience & interactive mind experiments")
-    ap.add_argument("--instructions", default=env("INPUT_INSTRUCTIONS") or
-                    "Combine live viral trends and our channel insights to author completely original, un-skippable voice-narrated 60fps editorial motion-graphics episodes about the human mind, hidden psychology, and interactive cognitive perception.")
+    ap.add_argument(
+        "--niche",
+        default=env("INPUT_NICHE")
+        or "oddly satisfying physics sandbox videos: marble runs, plinko peg boards with musical notes, rotating ring escapes, ball funnels, color sorting, domino & dynamic ball cascades with ASMR sounds",
+    )
+    ap.add_argument(
+        "--instructions",
+        default=env("INPUT_INSTRUCTIONS")
+        or "Analyze live viral oddly-satisfying physics Shorts/Reels plus our own DNA performance lift, identify what drives viewer retention and replays, and invent 3 completely unique 720p 60fps procedural physics-sandbox blueprints with musical ASMR sound design.",
+    )
     ap.add_argument("--count", type=int, default=int(env("INPUT_COUNT", "3") or 3))
     a = ap.parse_args()
+
+    if str(a.channel_pair).strip().lower() == "pair2":
+        log("[TrendAnalyzer] Pair 2 is strictly autonomous in bouncyVideosforPravaah — exiting without changes.")
+        return
+
     count = max(1, min(6, a.count))
     worker = clean_url(env("PRAVAAH_WORKER_URL"))
     secret = env("PRAVAAH_CALLBACK_SECRET")
 
-    log(f"[TrendAnalyzer] pair={a.channel_pair} niche='{a.niche}' count={count}")
+    log(f"[TrendAnalyzer] SATISFY LAB | pair={a.channel_pair} niche='{a.niche}' count={count}")
     queries, tags = derive_search_terms(a.niche)
 
     with ThreadPoolExecutor(max_workers=5) as ex:
@@ -609,16 +648,27 @@ def main():
     log(f"[Signals] {counts}")
 
     signals = {"youtube_shorts": yt, "instagram_reels": ig, "web_news": web, "search_autocomplete": auto}
-    with open(OUT, "w", encoding="utf-8") as fh:  # saved first, so the artifact exists even if Gemini fails
+    with open(OUT, "w", encoding="utf-8") as fh:
         json.dump({"status": "signals_only", "channel_pair": a.channel_pair, "niche": a.niche,
                    "signal_counts": counts, "signals": signals, "content_prompts": []}, fh, indent=2, ensure_ascii=False)
 
+    try:
+        from scripts import satisfy_dna as sdna
+    except ModuleNotFoundError:
+        import satisfy_dna as sdna
+
     prev_q = (brain.get("prompt_queues") or {}).get(a.channel_pair, [])
     prev_sr = (brain.get("store_room") or {}).get(a.channel_pair, [])
-    existing_records = []
+    # Only enforce novelty against active/recent Satisfy Lab items (retired legacy psychology items are different genre)
+    satisfy_records = []
     seen_rec_keys = set()
     for rec in list(prev_q[-60:]) + list(prev_sr[-60:]):
         if not isinstance(rec, dict):
+            continue
+        pm = str(rec.get("production_mode") or "").lower()
+        gm = str(rec.get("generation_mode") or "").lower()
+        pil = str(rec.get("pillar") or "").lower()
+        if not (pm == "satisfy_sim_60fps" or "satisfy_sim" in gm or pil == "satisfy_physics"):
             continue
         ct = str(rec.get("concept_title") or rec.get("title") or "").strip()
         pid = str(rec.get("prompt_id") or rec.get("video_id") or "").strip()
@@ -626,94 +676,133 @@ def main():
         if not (ct or pid) or key in seen_rec_keys:
             continue
         seen_rec_keys.add(key)
-        existing_records.append({
+        satisfy_records.append({
             "prompt_id": pid,
             "concept_title": ct,
             "yt_title": str(rec.get("yt_title") or "")[:90],
-            "pillar": str(rec.get("pillar") or ""),
-            "hook_line": str(rec.get("hook_line") or "")[:140],
+            "archetype": str(rec.get("archetype") or (rec.get("dna") or {}).get("archetype") or (rec.get("dna_intent") or {}).get("archetype") or ""),
+            "dna": rec.get("dna") or rec.get("dna_intent") or {},
+            "hook_line": str(rec.get("hook_text") or rec.get("hook_line") or "")[:120],
         })
-    recent_titles = [
-        f"{r['concept_title']} [id={r['prompt_id']}]" + (f" — hook: {r['hook_line'][:80]}" if r.get("hook_line") else "")
-        for r in existing_records[-45:]
+
+    recent_dna_lines = [
+        f"{r['concept_title']} [arch={r['archetype']}] ({sdna.dna_signature(r.get('dna'))})"
+        for r in satisfy_records[-35:]
         if r.get("concept_title")
     ]
+
     raw_pair_ins = (brain.get("latest_insights") or {}).get(a.channel_pair) or {}
     learn = raw_pair_ins.get("strategic_analysis") or {}
-    perf_summary = {
-        "top_videos": (raw_pair_ins.get("top_videos") or raw_pair_ins.get("top_performers") or [])[:5],
-        "worst_videos": (raw_pair_ins.get("worst_videos") or raw_pair_ins.get("bottom_performers") or [])[:5],
-    }
+    yt_compact = ((raw_pair_ins.get("youtube") or {}).get("videos_compact")) or raw_pair_ins.get("top_videos") or []
+    ig_media = ((raw_pair_ins.get("instagram") or {}).get("media")) or []
+    dna_lift = sdna.compute_dna_lift(prev_sr, yt_compact, ig_media)
+    dna_lift_text = sdna.format_lift_for_prompt(dna_lift, max_chars=1600)
+    ee_mode, ee_guidance = sdna.explore_exploit_mode(dna_lift)
+
     strategy_pair = ((brain.get("strategy_state") or {}).get(a.channel_pair)) or {}
     self_rules = brain.get("self_rules") or []
     active_exps = [e for e in (brain.get("experiments") or []) if isinstance(e, dict) and e.get("status") == "active"]
 
-    prompt = f"""You are the Executive Producer, Behavioral Psychologist & 10M-View Short-Form Scriptwriter for Pravaah Pair 1 (@loop.smooth — "THE HUMAN MIND LAB").
+    prompt = f"""You are the Executive Producer, Viral Attention Scientist & Procedural Physics Director for Pravaah Pair 1 (@loop.smooth — "SATISFY LAB").
 DATE (UTC): {datetime.now(timezone.utc):%Y-%m-%d}
 CHANNEL PAIR: {a.channel_pair}
 NICHE: {a.niche}
 INSTRUCTIONS: {a.instructions}
-GENERATE EXACTLY {count} COMPLETELY UNIQUE, HIGH-VIRAL-POTENTIAL EPISODE BLUEPRINTS!
+GENERATE EXACTLY {count} COMPLETELY UNIQUE, HIGH-VIRAL-POTENTIAL SATISFYING PHYSICS BLUEPRINTS!
 
-BRAIN'S SELF-LEARNED VIRAL RULES (strictly obey): {json.dumps(self_rules, ensure_ascii=False)[:1400]}
-BRAIN'S ACTIVE EXPERIMENTS TO TEST: {json.dumps(active_exps, ensure_ascii=False)[:1000]}
-OUR CHANNEL'S INSIGHT FINDINGS (apply strictly — double down on winners, eliminate flops): {json.dumps(learn, ensure_ascii=False)[:2500]}
-OUR CHANNEL'S RECENT TOP & WORST VIDEOS: {json.dumps(perf_summary, ensure_ascii=False)[:1200]}
-ACTIVE STRATEGY (winners, kill list): {json.dumps(strategy_pair, ensure_ascii=False)[:1600]}
-LIVE VIRAL YOUTUBE SHORTS (by views/hour): {json.dumps(yt[:12], ensure_ascii=False)[:3200]}
-LIVE INSTAGRAM REELS SIGNALS: {json.dumps(ig[:10], ensure_ascii=False)[:2000] if ig else "unavailable this run - rely on your knowledge of current viral Reels psychology & mind-hack trends"}
-SEARCH AUTOCOMPLETE (what people search right now): {json.dumps(auto, ensure_ascii=False)[:900]}
-WEB/NEWS/REDDIT TRENDS: {json.dumps(web[:15], ensure_ascii=False)[:1800]}
-BRAIN CONTEXT: {str(brain.get("consciousness", ""))[:1000]}
-ALL PAST CONCEPTS (HARD ZERO-REPETITION BAN — DO NOT RECYCLE ANY PHENOMENON, BIAS, HOOK, OR REWORDED VERSION OF THESE!):
-{json.dumps(recent_titles, ensure_ascii=False)}
+OWN-CHANNEL DNA PERFORMANCE LIFT & EXPLORE/EXPLOIT MODE ({ee_mode.upper()}):
+{dna_lift_text}
+EXPLORE/EXPLOIT DIRECTIVE: {ee_guidance}
 
-WHAT OUR PAIR 1 STUDIO ENGINE CAN PRODUCE (720x1280 @ 60 FPS PHOTOREALISTIC AI CINEMA + 6 LIVE PERCEPTUAL ENGINES):
-- **CinemaFlux 60 FPS Photorealistic AI Cinema (`FLUX.1-schnell` + 60 FPS Ken Burns, Cut-Synced Foley & Seamless Visual Loop)**: Renders **6–10 bespoke photorealistic editorial cinema images** (A24 / Fincher / Kurzgesagt dark-cinema lighting, dramatic portraits, noir scenes, macro eyes, moody rain-lit streets, surreal mystery art) cutting rapidly every 2.4–3.5 seconds with smooth 60 FPS dolly-zooms, impact punches, flash/glitch transitions, cut-synced Foley hits, Frame-0 thumb-stop hook banners, and a seamless end-to-start visual loop!
-- **8 Authentic Interactive 60 FPS Perceptual Mind-Test Modes** (when `pillar` is `interactive_mind_test` — zero fake fades, 100% real neuroscience on phone screens!):
-  1. `troxler`: Real stationary feathered peripheral orbs that vanish via Troxler's Fading while staring at the center dot.
-  2. `afterimage`: Real mathematical chroma-inverted negative portrait that flips to pure B&W so the viewer's own retina paints vivid full color.
-  3. `spiral_mae` (**Motion Aftereffect / Waterfall Illusion**): Real 60 FPS rotating spiral for ~12s snapping to a 100% STILL FLUX photo that visibly warps & breathes before their eyes!
-  4. `motion_induced_blindness`: 3 stationary bright yellow dots that vanish behind a rotating 60 FPS electric-blue cross grid in 5 seconds!
-  5. `blind_spot`: Calibrated left `+` cross / right glowing orb that physically disappears inside the viewer's optic disc!
-  6. `stroop_reflex`: Live rapid-fire mismatched color-word cognitive gauntlet ("SAY THE COLOR, NOT THE WORD!") synced to ticks so viewers stumble, replay & comment their score!
-  7. `same_color_proof`: Simultaneous Contrast live proof — two 100% identical gray squares look totally different on dark vs bright backgrounds until a live 60 FPS identical-color bar slides across proving they match (massive comment debates!).
-  8. `peripheral_drift`: Kitaoka Rotating Snakes asymmetric luminance rings (100% frozen still image!) that appear to swirl vividly until the viewer locks onto the center dot!
-- **Studio Neural Voiceover (`edge-tts`) + Word-Synced Bold Hormozi Kinetic Captions**: High-retention pacing (`+6%` to `+7%`) with exact millisecond word sync using voices: `andrew`, `brian`, `christopher`, `steffan`, `ava`, `emma`, `ryan`, `william`.
-- **48 kHz Stereo Cinema Sound Design**: Atmospheric dark-ambient score (`dark_cinematic`, `hypnotic_pulse`, `tension_thriller`, `warm_reflective`, `neon_mystery`, `focus_tick`) + beat- & cut-synced Foley SFX (`sub_drop`, `whoosh`, `heartbeat`, `riser`, `tick`, `chime`, `boom`).
+BRAIN'S SELF-LEARNED RULES: {json.dumps(self_rules, ensure_ascii=False)[:1200]}
+ACTIVE EXPERIMENTS: {json.dumps(active_exps, ensure_ascii=False)[:800]}
+CHANNEL STRATEGIC INSIGHTS: {json.dumps(learn, ensure_ascii=False)[:1800]}
+ACTIVE STRATEGY: {json.dumps(strategy_pair, ensure_ascii=False)[:1000]}
+LIVE VIRAL YOUTUBE SHORTS SIGNALS: {json.dumps(yt[:12], ensure_ascii=False)[:2800]}
+LIVE INSTAGRAM REELS SIGNALS: {json.dumps(ig[:10], ensure_ascii=False)[:1600] if ig else "unavailable this run - rely on current viral Reels oddly-satisfying physics trends"}
+SEARCH AUTOCOMPLETE: {json.dumps(auto, ensure_ascii=False)[:800]}
+WEB TRENDS: {json.dumps(web[:12], ensure_ascii=False)[:1400]}
 
-VIRAL 10M-VIEW CREATIVE RULES (ZERO HARDCODING — THINK LIKE AN ELITE HUMAN CREATOR!):
-1. **ZERO BOUNCING BALLS / ZERO SILENT PHYSICS LOOPS**: Every Pair 1 episode is a voice-narrated, photorealistic CinemaFlux 60fps Short or authentic interactive mind test!
-2. **0.5-SECOND ACTION OR CURIOSITY GUT-PUNCH HOOK**: Open Sentence 1 either by commanding the viewer into an immediate live perceptual challenge (`"Stare at the center dot..."`, `"Say the color, not the word..."`) OR dropping an irresistible real-world curiosity open loop (`"In 1971, a psychologist locked 24 strangers in a basement and stopped after 6 days..."`) — ZERO textbook intros, ZERO `"In this video..."`, ZERO generic `"Secret Mind Trick"` filler!
-3. **TWO AUTONOMOUS VIRAL FORMATS (CHOOSE FREELY FROM LIVE INSIGHTS + TRENDS!)**:
-   - **Format A — Razor-Tight Interactive Brain Test / Mind Lab (`18–24s`, 48–66 words, `+7%` pace, 4 beats)**: Built for 115%+ AVP rewatches & immediate `"it worked!"` / score comments!
-   - **Format B — High-Curiosity True-Story / Mystery Micro-Documentary (`28–38s`, 78–105 words, `+6%` pace, 4–5 escalating beats)**: Real historical psychological mystery, mind-bending human experiment, or shocking behavioral twist with a relentless open loop every 3 seconds that keeps viewers glued until the final reveal!
-   - Both formats end on a **SEAMLESS NARRATIVE LOOP BRIDGE** (or unforgettable debate twist) driving rewatches and comments.
-4. **AUTHENTIC PERCEPTION RULE (ZERO FAKE ILLUSIONS!)**: Whenever creating an `interactive_mind_test`, match one of the 6 authentic modes above and NEVER fake opacity fades!
-5. **DIVERSE ANGLES ACROSS THIS BATCH**: Every blueprint in this batch MUST explore a completely different, NEVER-BEFORE-COVERED phenomenon or true curiosity story across distinct sub-pillars (`interactive_mind_test`, `curiosity_story`, `dark_psychology`, `social_dynamics`, `neuroscience_habit`, `cognitive_bias`, `game_theory`).
-6. **ANTI-FLATLINE PLATFORM PACKAGING**:
-   - `yt_title`: Concrete, visceral curiosity or immediate viewer-action title <=78 chars, 0–1 emoji, ending with `#Shorts`. **KILL generic clickbait like `"The Secret Mind Trick..."`!** Prefer specific stakes or action (`"Stare at This Spinning Spiral — Then Look at the Photo #Shorts"`, `"Why 91% of People Fail This 4-Second Color Test #Shorts"`, `"The 1954 Experiment That Broke Human Memory #Shorts"`).
-   - `caption` (Instagram Reels): MUST open on Line 1 (<75 chars) with a sharp personal question or challenge tailored to THIS episode — strictly ZERO `#Shorts` and ZERO `"brain reset"` spam!
+RECENT SATISFY LAB CONCEPTS & DNA SIGNATURES (HARD ZERO-REPETITION BAN — DO NOT REPEAT ANY ARCHETYPE OR NEAR-IDENTICAL COMBO!):
+{json.dumps(recent_dna_lines, ensure_ascii=False)}
+
+OUR PROCEDURAL 720x1280 @ 60 FPS PHYSICS + MUSICAL ASMR ENGINE CAPABILITIES (100% CUSTOMIZABLE — ZERO TEMPLATES!):
+- **Real 2D Rigid-Body Physics (`pymunk`)**: Gravity shifts mid-video, crisp elasticity, smooth substeps, zero tunneling.
+- **Static & Motorized Contraption Toolkit**:
+  * Concentric rotating rings with gaps & optional `breakable: true` shattering rings
+  * Generative peg lattices (`grid`, `hex`, `triangle`, `diamond`, `ring`, `spiral`, `phyllotaxis`, `random`) — EVERY individual peg flashes like a glowing piano key when hit!
+  * Multi-blade spinning pinwheels/paddles (`spinner`), oscillating bridges/seesaws, orbiting bumpers, conveyor ramps (`conveyor`), smooth curved marble chutes (`polyline` with Catmull-Rom smoothing)
+  * Funnels (`funnel`), collector sorting bins (`bins`), timed avalanche gates (`gate` that holds balls back then releases them on cue!), and invisible trigger zones (`sensor`)
+- **Dynamic Emitters & Rules**:
+  * Shapes: `circle`, `square`, `triangle`, `ngon`, `star`, `capsule` in smooth palettes (`palette_cycle`, `gradient_index`, `gradient_time`, `gradient_x`, `hue_cycle`)
+  * Continuous flow, accelerating `rate_ramp`, timed `bursts`, ball `grow` on bounce, ball `duplicate`/split on bounce (with cap), `recolor`, `boost` pinball bumpers, `break_part` shatter, live `count`
+- **Studio Visual Shaders & Camera**:
+  * Rich backgrounds (`aurora`, `stars`, `bokeh`, `grid`, `rings`, `dots`), 9 ball shaders (`gloss`, `neon`, `glass`, `pearl`, `metal`, `matte`, `gem`, `candy`, `bubble`), glowing neon rails, ribbon trails, shockwave ripples, collision sparks, Gaussian bloom, camera modes (`fixed`, `zoom`, `follow_lead`, `follow_centroid`, `follow_lowest`, `keyframes`), minimal crisp opening hook pill + optional live counter, seamless loop end-fade.
+- **100% Synthesized 48 kHz Stereo Musical ASMR Audio (ZERO voiceover, ZERO TTS!)**:
+  * Rich modal materials: `marimba`, `kalimba`, `handpan`, `glass`, `crystal`, `bell`, `wood`, `bamboo`, `steel_drum`, `water_drop`, `bubble`, `jelly`, `pluck`, `velvet`, `synth_bell` + custom partial tables
+  * Musical scales (`pentatonic`, `hirajoshi`, `insen`, `dorian`, `lydian`, `minor_pentatonic`, `blues`, `whole_tone`, `kumoi`) mapped by melody sequence, x-position, ascending cascade, speed, or radius + stereo reverb + optional warm ambient pad.
+
+VIRAL 10M-VIEW SATISFACTION RULES (THINK LIKE AN ELITE HUMAN CREATOR!):
+1. **DIFFERENT FROM PAIR 2**: Pair 2 does bouncing dot-sheets on a flat floor. Pair 1 is **2.0 Satisfying Physics Contraptions** — rotating ring escapes, musical Plinko gate avalanches, growing/multiplying marbles, curved xylophone marble runs, gravity-flip cascades, pinwheel sorters, shatter-ring gauntlets, phyllotaxis chime gardens, conveyor loops, etc. NEVER copy Pair 2's flat bouncing-sheet format!
+2. **0.5-SECOND VISUAL HOOK + ESCALATION + BIG PAYOFF**: Every video starts ALREADY IN MOTION (`preroll`), builds unstoppable anticipation (e.g., ball getting bigger, ring about to break, gate filling up to bursting, marble count climbing), and delivers a deeply satisfying climax + clean loop!
+3. **UNIQUE ATTENTION DRIVER PER BLUEPRINT**: First analyze the live viral signals + our DNA lift to extract `attention_drivers`, then design each of the {count} blueprints to test a DIFFERENT high-upside driver and a COMPLETELY DIFFERENT `dna_intent.archetype`, visual style, and sound material!
+4. **CRISP PACKAGING**:
+   - `yt_title`: <=70 chars concrete curiosity/satisfaction title ending `#Shorts` (e.g. `"Wait Until The Gate Opens On 150 Marbles #Shorts"`, `"Every Bounce Makes The Ball Bigger Until It Breaks #Shorts"`). ZERO generic `"Oddly Satisfying Video #1"` filler!
+   - `caption` (Instagram Reels): Line 1 (<75 chars) MUST be a sharp, playful question or challenge tailored to this contraption (e.g., `"Which bin fills up first? Comment 1–7 before the gate drops!"`) — ZERO `#Shorts`!
+   - `hook_text`: <=28 chars ultra-clean on-screen pill shown for first ~3s (e.g. `"WAIT FOR RING #6"`, `"CAN IT ESCAPE?"`, `"WAIT FOR THE DROP"`).
 
 Return ONLY one valid JSON object matching this exact schema:
-{{"channel_pair":"{a.channel_pair}","niche":"{a.niche}",
-"trend_summary":"3-4 sentences synthesizing live psychology/mind/curiosity trends + our channel insights and what bold creative angles we are testing",
-"winning_patterns":{{"hooks":[""],"visual_mechanics":[""],"audio_triggers":[""],"optimal_duration_sec":21}},
-"content_prompts":[{{"prompt_id":"unique-kebab-case-id","concept_title":"Punchy human episode title","yt_title":"Concrete action/curiosity YT Shorts title <=78 chars #Shorts","production_mode":"cinema_flux_60fps","pillar":"interactive_mind_test|curiosity_story|dark_psychology|social_dynamics|neuroscience_habit|body_language|cognitive_bias|game_theory","badge":"2-4 WORD TOP PILL LABEL","duration_sec":22,"fps":60,"resolution":"720x1280",
-"voice_persona":"andrew|brian|christopher|steffan|ava|emma|ryan|william","voice_rate":"+7%","audio_mood":"dark_cinematic|hypnotic_pulse|tension_thriller|warm_reflective|neon_mystery|focus_tick",
-"hook_line":"Exact spoken opening hook sentence",
-"loop_bridge":"How the final words loop seamlessly back into Beat 0",
-"debate_question":"Short personal comment-trigger question displayed on finale card",
-"script_beats":[
-  {{"id":"hook","spoken":"9-14 punchy spoken words","visual_cue":"Vivid photorealistic cinema shot or exact authentic optical mode cue — zero text inside image","sfx":"sub_drop|whoosh|heartbeat|riser|tick|chime|boom","emphasis_words":["word1","word2"],"mood":"opening_tension"}},
-  {{"id":"escalation","spoken":"12-24 spoken words","visual_cue":"Distinct photorealistic cinematic scene or live perceptual stimulus","sfx":"whoosh","emphasis_words":["word1","word2"],"mood":"relatable_proof"}},
-  {{"id":"mechanism","spoken":"13-26 spoken words","visual_cue":"Dramatic macro/surreal photorealistic visual representing the brain mechanism or story twist","sfx":"heartbeat","emphasis_words":["word1","word2"],"mood":"revelation"}},
-  {{"id":"twist","spoken":"12-20 spoken words ending on a seamless grammatical bridge back into Beat 0","visual_cue":"Climactic visual mirror shot with intense rim lighting and emotional payoff","sfx":"boom","emphasis_words":["word1","word2"],"mood":"payoff"}}
-],
-"visual_direction":{{"accent":"#38bdf8","accent2":"#a855f7","hotColor":"#f43f5e","backdrop_style":"noir_cinema|amber_thriller|emerald_lab|crimson_tension|neon_dusk","visual_arc":"2 sentences describing the photographic lighting, color mood, and rapid cut progression across beats"}},
-"caption":"Line-1 sharp personal question hook for IG Reels (ZERO #Shorts, ZERO brain-reset spam)",
-"hashtags":["#psychology","#mindblown","#opticalillusion","#humanbehavior","#neuroscience","#reels"],
-"trend_reference":"Exact Live Trend signal + Channel Insight combined to invent this episode"}}]}}
+{{
+  "channel_pair": "{a.channel_pair}",
+  "niche": "{a.niche}",
+  "trend_summary": "3-4 sentences synthesizing live satisfying physics trends + our own DNA performance lift",
+  "attention_drivers": [
+    {{"driver": "short name of viral attention mechanism", "evidence": "what signal or channel metric proves it", "how_to_exploit": "concrete physics/audio/hook move"}}
+  ],
+  "winning_patterns": {{"hooks": [""], "visual_mechanics": [""], "audio_triggers": [""], "optimal_duration_sec": 22}},
+  "content_prompts": [
+    {{
+      "prompt_id": "unique-kebab-case-id",
+      "concept_title": "Punchy human title",
+      "yt_title": "<=70 chars concrete curiosity/satisfaction title #Shorts",
+      "caption": "Line-1 sharp question/challenge (<75 chars) for IG Reels (ZERO #Shorts)",
+      "hashtags": ["#oddlysatisfying", "#satisfying", "#physicssimulation", "#asmr", "#marblerun", "#reels"],
+      "production_mode": "satisfy_sim_60fps",
+      "pillar": "satisfy_physics",
+      "duration_sec": 22,
+      "fps": 60,
+      "resolution": "720x1280",
+      "hook_text": "<=28 CHARS PILL TEXT",
+      "scene_brief": {{
+        "mechanism": "Specific plain-English description of the physical contraption, shapes, moving parts, and rules",
+        "hook": "What viewers see in the first 0.5 seconds (starts mid-action)",
+        "escalation": "How tension/satisfaction builds over the middle",
+        "payoff": "The unforgettable satisfying climax",
+        "sound_idea": "Specific modal material(s), musical scale, and how collisions play music",
+        "palette_idea": "Rich background + contrasting ball/rail colors",
+        "ball_look": "gloss|neon|glass|pearl|metal|matte|gem|candy|bubble",
+        "camera_idea": "fixed|zoom|follow_lead|follow_centroid|follow_lowest",
+        "mood": "cozy|hypnotic|energetic|dreamy|crystalline|tactile",
+        "novelty_vs_past": "Why this mechanism & DNA differs completely from recent videos"
+      }},
+      "dna_intent": {{
+        "archetype": "free_snake_case_contraption_name",
+        "layout": "short_layout_tag",
+        "motion": "rotate|oscillate|conveyor|gate_release|gravity_flip|static",
+        "ball_style": "gloss|neon|glass|pearl|metal|matte|gem|candy|bubble",
+        "sound_material": "marimba|kalimba|handpan|glass|crystal|bell|wood|bamboo|steel_drum|water_drop|bubble|jelly|pluck|velvet|synth_bell",
+        "scale": "pentatonic|hirajoshi|insen|dorian|lydian|minor_pentatonic|blues|whole_tone|kumoi",
+        "palette_family": "short_palette_name",
+        "tempo": "slow|medium|fast",
+        "density": "single|sparse|medium|dense|flood",
+        "hook_type": "countdown|escape|gate_drop|grow|multiply|sort|melody|shatter",
+        "camera": "fixed|zoom|follow"
+      }},
+      "driver_tested": "One-sentence attention-driver hypothesis this video tests",
+      "trend_reference": "Live trend signal + own-channel DNA insight that inspired it"
+    }}
+  ]
+}}
 """
     try:
         analysis = call_gemini(prompt, max_retries_per_model=2, timeout=180, use_search=env("TREND_USE_SEARCH") == "1")
@@ -728,21 +817,21 @@ Return ONLY one valid JSON object matching this exact schema:
         })
         sys.exit(1)
 
-    filtered, rejected = _filter_novel_prompts(analysis.get("content_prompts") or [], existing_records)
+    filtered, rejected = _filter_novel_prompts(analysis.get("content_prompts") or [], satisfy_records)
     min_needed = min(2, count)
     if len(filtered) < min_needed:
-        log(f"[TrendAnalyzer] Only {len(filtered)}/{count} novel blueprint(s) survived uniqueness firewall (rejected {len(rejected)}). Auto-reprompting once for 100% untouched phenomena...")
+        log(f"[TrendAnalyzer] Only {len(filtered)}/{count} novel blueprint(s) survived DNA firewall (rejected {len(rejected)}). Auto-reprompting once...")
         retry_prompt = (
             prompt
-            + "\n\nCRITICAL REJECTION NOTICE — YOUR PREVIOUS DRAFT RECYCLED ALREADY-PRODUCED EPISODES:\n"
+            + "\n\nCRITICAL REJECTION NOTICE — YOUR PREVIOUS DRAFT RECYCLED RECENT ARCHETYPES/DNA:\n"
             + json.dumps(rejected, ensure_ascii=False)
-            + f"\nYou MUST invent {count} COMPLETELY UNTOUCHED psychological/neuroscience/behavioral/perception phenomena with ZERO overlap with any title, hook, or phenomenon in ALL PAST CONCEPTS or the rejected list above!"
+            + f"\nInvent {count} COMPLETELY NEW satisfying physics contraption archetypes with ZERO overlap with any recent DNA!"
         )
         try:
             retry_analysis = call_gemini(retry_prompt, max_retries_per_model=1, timeout=180, use_search=False)
             retry_filtered, retry_rejected = _filter_novel_prompts(
                 retry_analysis.get("content_prompts") or [],
-                existing_records + filtered,
+                satisfy_records + filtered,
             )
             log(f"[TrendAnalyzer] Auto-reprompt yielded {len(retry_filtered)} fresh blueprint(s) (rejected {len(retry_rejected)}).")
             filtered = (filtered + retry_filtered)[:count]
@@ -752,7 +841,7 @@ Return ONLY one valid JSON object matching this exact schema:
             log(f"[TrendAnalyzer] Auto-reprompt error: {re_err}")
 
     if not filtered:
-        err_msg = f"Uniqueness firewall rejected all generated blueprints as duplicates: {'; '.join(rejected[:4])}"
+        err_msg = f"DNA novelty firewall rejected all generated blueprints as duplicates: {'; '.join(rejected[:4])}"
         log(f"[TrendAnalyzer] FAILED: {err_msg}")
         _post_callback(worker, secret, {
             "hand": "trend_analyzer_failed",
@@ -762,12 +851,25 @@ Return ONLY one valid JSON object matching this exact schema:
         })
         sys.exit(1)
 
+    # Stamp guaranteed contract fields
+    for p in filtered:
+        p["production_mode"] = "satisfy_sim_60fps"
+        p["pillar"] = "satisfy_physics"
+        p["fps"] = 60
+        p["resolution"] = "720x1280"
+
     analysis["content_prompts"] = filtered
-    analysis.update({"status": "ok", "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-                     "signal_counts": counts, "signals": signals})
+    analysis.update({
+        "status": "ok",
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "explore_exploit_mode": ee_mode,
+        "dna_tagged_count": dna_lift.get("n_tagged", 0),
+        "signal_counts": counts,
+        "signals": signals,
+    })
     with open(OUT, "w", encoding="utf-8") as fh:
         json.dump(analysis, fh, indent=2, ensure_ascii=False)
-    log(f"[TrendAnalyzer] {len(analysis['content_prompts'])} genuinely novel blueprint(s) generated.")
+    log(f"[TrendAnalyzer] {len(analysis['content_prompts'])} novel Satisfy Lab blueprint(s) generated (mode={ee_mode}).")
 
     _post_callback(worker, secret, {
         "hand": "trend_analyzer",

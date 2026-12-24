@@ -239,8 +239,8 @@ CHANNEL WINNING FORMULAS: {json.dumps(winners, ensure_ascii=False)[:800]}
 
 Rewrite the title, description, and tags to maximize 0.2s scroll-stop curiosity, rewatches, and comments.
 STRICT RULES:
-- KILL clinical/textbook jargon AND generic clickbait like "The Secret Mind Trick..." or "| ASMR Satisfying Loop"!
-- Title MUST be <= 82 chars, concrete human-creator curiosity/stakes or viewer challenge faithful to the actual video (e.g. "Why Asking for a Small Favor Makes Enemies Trust You #Shorts" or "Your Brain Fails This 5-Second Test #Shorts"), 0-1 emoji, ending with `#Shorts`.
+- KILL generic filler like "Oddly Satisfying Video #1", "The Secret Mind Trick...", or "| ASMR Satisfying Loop"!
+- Title MUST be <= 76 chars, concrete sensory curiosity or challenge faithful to the actual video (e.g. "Wait Until The Gate Drops On 150 Marbles #Shorts" or "Every Bounce Makes The Ball Bigger Until It Breaks #Shorts"), 0-1 emoji, ending with `#Shorts`.
 - Description MUST open with a crisp viewer question hook + 6-8 clean hashtags (ZERO "Send this to someone who needs a brain reset!" spam!).
 - Tags: 8-12 concise search keywords (no # prefix).
 

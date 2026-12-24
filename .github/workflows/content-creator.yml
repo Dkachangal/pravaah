@@ -29,7 +29,7 @@ concurrency:
 jobs:
   render-and-store:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -45,17 +45,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-liberation fonts-noto-core
           ffmpeg -version | head -n 1
 
-      - name: Install Python dependencies & verify headless Chrome
+      - name: Install Python dependencies
         run: |
           pip install --quiet --upgrade pip
-          pip install --quiet numpy scipy pillow opencv-python-headless requests cryptography edge-tts playwright
-          if command -v google-chrome >/dev/null 2>&1; then
-            echo "Using preinstalled $(google-chrome --version)"
-          elif command -v chromium >/dev/null 2>&1; then
-            echo "Using preinstalled $(chromium --version)"
-          else
-            python -m playwright install chromium --with-deps
-          fi
+          pip install --quiet pymunk==6.11.1 numpy scipy pillow opencv-python-headless requests cryptography
 
       - name: Preflight environment check
         env:
@@ -82,7 +75,7 @@ jobs:
           print("[Preflight] Required secrets present.")
           EOF
 
-      - name: Generate Voice, Bespoke 60fps Cinema Scene, Render 720p & Upload to Google Drive
+      - name: Generate Satisfy Lab 60fps Physics Video & Upload to Google Drive
         env:
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -105,9 +98,9 @@ jobs:
       - name: Verify rendered output files
         if: always()
         run: |
-          ls -lh *.mp4 video_generation_output.json /tmp/gen_scene_*.js /tmp/gen_scene_*.py 2>/dev/null || true
+          ls -lh *.mp4 video_generation_output.json satisfy_spec_*.json qa_*.png 2>/dev/null || true
 
-      - name: Upload rendered video, generated code & metadata artifact
+      - name: Upload rendered video, spec, QA sheet & metadata artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -115,8 +108,8 @@ jobs:
           path: |
             *.mp4
             video_generation_output.json
-            /tmp/gen_scene_*.js
-            /tmp/gen_scene_*.py
+            satisfy_spec_*.json
+            qa_*.png
           retention-days: 7
           if-no-files-found: ignore
 

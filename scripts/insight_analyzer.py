@@ -1195,6 +1195,17 @@ def _compute_platform_health(yt_data, ig_data):
 PAIR1_MIND_LAB_PIVOT_UTC = datetime(2026, 12, 21, 19, 45, 0, tzinfo=timezone.utc)
 
 
+def _is_pair1_satisfy_sim(item):
+    meta = (item.get("pravaah_meta") or {}) if isinstance(item, dict) else {}
+    if str(meta.get("production_mode") or "").lower() == "satisfy_sim_60fps":
+        return True
+    if "satisfy_sim" in str(meta.get("generation_mode") or "").lower():
+        return True
+    if str(meta.get("pillar") or "").lower() == "satisfy_physics":
+        return True
+    return False
+
+
 def _is_pair1_cinema_flux(item):
     meta = (item.get("pravaah_meta") or {}) if isinstance(item, dict) else {}
     if str(meta.get("production_mode") or "").lower() == "cinema_flux_60fps":
@@ -1229,11 +1240,11 @@ def _is_pair1_post_pivot(item, ts_key="published_at"):
 
 
 def _pair1_era(item, ts_key="published_at"):
-    """3-era tag: cinema_flux_60fps (current photoreal FLUX engine) / post_pivot_2d (retired vector Mind Lab) / pre_pivot_legacy."""
-    if _is_pair1_cinema_flux(item):
-        return "cinema_flux_60fps"
-    if _is_pair1_post_pivot(item, ts_key):
-        return "post_pivot_2d"
+    """Era tag: satisfy_sim_60fps (ACTIVE Satisfy Lab) / retired_mind_lab / pre_pivot_legacy."""
+    if _is_pair1_satisfy_sim(item):
+        return "satisfy_sim_60fps"
+    if _is_pair1_cinema_flux(item) or _is_pair1_post_pivot(item, ts_key):
+        return "retired_mind_lab"
     return "pre_pivot_legacy"
 
 
@@ -1281,39 +1292,37 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
         ret_getter=lambda m: m.get("avg_watch_time_sec"),
     )
     if channel_pair == "pair1":
-        p1_flux_yt = [v for v in yt_videos if _pair1_era(v, "published_at") == "cinema_flux_60fps"]
-        p1_2d_yt = [v for v in yt_videos if _pair1_era(v, "published_at") == "post_pivot_2d"]
+        p1_sat_yt = [v for v in yt_videos if _pair1_era(v, "published_at") == "satisfy_sim_60fps"]
+        p1_mind_yt = [v for v in yt_videos if _pair1_era(v, "published_at") == "retired_mind_lab"]
         p1_pre_yt = [v for v in yt_videos if _pair1_era(v, "published_at") == "pre_pivot_legacy"]
-        p1_flux_ig = [m for m in ig_media if _pair1_era(m, "timestamp") == "cinema_flux_60fps"]
-        p1_2d_ig = [m for m in ig_media if _pair1_era(m, "timestamp") == "post_pivot_2d"]
+        p1_sat_ig = [m for m in ig_media if _pair1_era(m, "timestamp") == "satisfy_sim_60fps"]
+        p1_mind_ig = [m for m in ig_media if _pair1_era(m, "timestamp") == "retired_mind_lab"]
         p1_pre_ig = [m for m in ig_media if _pair1_era(m, "timestamp") == "pre_pivot_legacy"]
         duration_matrix = (
-            _compute_duration_matrix(p1_flux_yt)
-            if p1_flux_yt
-            else [{"note": "0 cinema_flux_60fps YT uploads with metrics yet — DO NOT apply retired post_pivot_2d (26-32s) or pre_pivot_legacy (silent physics) duration rules to CinemaFlux 60fps (designed for tight 18-24s pacing)."}]
+            _compute_duration_matrix(p1_sat_yt)
+            if p1_sat_yt
+            else [{"note": "0 satisfy_sim_60fps YT uploads with metrics yet — fresh genre start! DO NOT apply retired Mind Lab psychology rules to Satisfy Lab physics-sandbox videos."}]
         )
-        legacy_duration_matrix = _compute_duration_matrix(p1_pre_yt) if p1_pre_yt else []
         era_summary = {
-            "pivot_utc": PAIR1_MIND_LAB_PIVOT_UTC.isoformat(),
-            "cinema_flux_60fps": {
+            "satisfy_sim_60fps": {
                 "youtube": _era_stats(
-                    p1_flux_yt,
+                    p1_sat_yt,
                     ret_getter=lambda v: (v.get("analytics_window") or {}).get("avg_view_percentage"),
                     dur_key="duration_sec",
                 ),
                 "instagram": _era_stats(
-                    p1_flux_ig,
+                    p1_sat_ig,
                     ret_getter=lambda m: m.get("avg_watch_time_sec"),
                 ),
             },
-            "post_pivot_2d_retired": {
+            "retired_mind_lab": {
                 "youtube": _era_stats(
-                    p1_2d_yt,
+                    p1_mind_yt,
                     ret_getter=lambda v: (v.get("analytics_window") or {}).get("avg_view_percentage"),
                     dur_key="duration_sec",
                 ),
                 "instagram": _era_stats(
-                    p1_2d_ig,
+                    p1_mind_ig,
                     ret_getter=lambda m: m.get("avg_watch_time_sec"),
                 ),
             },
@@ -1328,13 +1337,10 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
                     ret_getter=lambda m: m.get("avg_watch_time_sec"),
                 ),
             },
-            "cinema_flux_yt_count": len(p1_flux_yt),
-            "cinema_flux_ig_count": len(p1_flux_ig),
-            "post_pivot_2d_yt_count": len(p1_2d_yt),
-            "post_pivot_2d_ig_count": len(p1_2d_ig),
+            "satisfy_sim_yt_count": len(p1_sat_yt),
+            "satisfy_sim_ig_count": len(p1_sat_ig),
+            "retired_mind_lab_yt_count": len(p1_mind_yt),
             "pre_pivot_legacy_yt_count": len(p1_pre_yt),
-            "post_pivot_2d_duration_reference_only": _compute_duration_matrix(p1_2d_yt) if p1_2d_yt else [],
-            "pre_pivot_legacy_duration_reference_only": legacy_duration_matrix,
         }
     else:
         duration_matrix = _compute_duration_matrix(yt_videos)
@@ -1428,7 +1434,7 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
     """Uses Gemini to derive strictly grounded, brutal cause-and-effect viral growth conclusions."""
     yt_digest, ig_digest, deterministic_matrices = _build_llm_digest(yt_data, ig_data, channel_pair=channel_pair)
     pair_label = (
-        "Pair 1 (The Human Mind Lab — CinemaFlux 60fps Photorealistic FLUX AI Cinema Shorts: Dark Psychology, Hidden Behavior & Interactive Brain Tests - @loop.smooth)"
+        "Pair 1 (Satisfy Lab — 720p 60fps Procedural Physics-Sandbox Oddly-Satisfying Videos with Synthesized Musical ASMR - @loop.smooth)"
         if channel_pair == "pair1"
         else ("Pair 2 (Bouncy 3D harmonic particle-sheet wave & polyphonic ASMR - @balls.bouncy)" if channel_pair == "pair2" else channel_pair)
     )
@@ -1436,6 +1442,7 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
     bc = brain_context if isinstance(brain_context, dict) else {}
     active_rules = [str(r).strip() for r in (bc.get("self_rules") or []) if str(r).strip()][:16]
     active_kills = [str(k).strip() for k in (bc.get("kill_list") or []) if str(k).strip()][:10]
+    dna_lift_text = str(bc.get("dna_lift_text") or "").strip()
     rules_block = ""
     if active_rules or active_kills:
         rules_block = (
@@ -1444,16 +1451,15 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
             + (f"- CURRENT KILL LIST:\n  " + "\n  ".join(f"* {k}" for k in active_kills) + "\n" if active_kills else "")
             + "CRITICAL: If an active self_rule bans sharp/high-frequency/metallic/crystal/bell clinks or favors deep jelly/rubber/bubble/handpan/marimba acoustics, NEVER recommend banned sounds in `next_trend_analyzer_directive`, `winning_formulas`, or `creative_experiments` — even if an older historical video used them! Extract transferable pacing/contrast/timing lessons instead.\n"
         )
+    dna_block = f"\nPAIR 1 SATISFY LAB DNA ATTRIBUTE LIFT TABLE:\n{dna_lift_text}\n" if (channel_pair == "pair1" and dna_lift_text) else ""
 
     pair_rules = (
-        """PAIR 1 SPECIFIC CONSTRAINTS (@loop.smooth — THE HUMAN MIND LAB — CINEMAFLUX 60fps):
-- Pair 1 runs on the **CinemaFlux 60 FPS Photorealistic AI Cinema + 8-Mode Perceptual Studio** (`cinema_flux_60fps`): 6-10 bespoke moody FLUX.1-schnell cinema shots per Short, cut-synced 48kHz Foley, Frame-0 IG cover hooks, seamless visual loops, AND 8 authentic zero-fake-fade 60fps interactive mind tests (`troxler`, `afterimage`, `spiral_mae`, `motion_induced_blindness`, `blind_spot`, `stroop_reflex`, `same_color_proof`, `peripheral_drift`). Pair 1 can autonomously test BOTH razor-tight 18-24s interactive tests/psychology Shorts AND 28-38s curiosity-cliffhanger true-story micro-docs — judge purely by live `cinema_flux_60fps` views, velocity, AVP, saves, and comments!
-- STRICT 3-ERA ISOLATION (check `pair1_era_split` and each item's `era`):
-  1. `era="cinema_flux_60fps"`: THE ONLY ACTIVE PRODUCTION ENGINE. Learn optimal duration, format (interactive test vs curiosity story vs dark psychology), retention, and hook performance ONLY from `cinema_flux_60fps` uploads!
-  2. `era="post_pivot_2d"`: RETIRED 2D editorial vector Mind Lab. NEVER recommend 2D editorial vector animations or `cinema_mind_60fps`!
-  3. `era="pre_pivot_legacy"`: RETIRED silent physics/bouncing-ball loops. NEVER recommend silent physics loops!
-- From retired eras (`post_pivot_2d` and `pre_pivot_legacy`), extract ONLY transferable IST posting windows and human-mind topic/comment insights.
-- In `next_trend_analyzer_directive` and `creative_experiments`, double down on whichever `cinema_flux_60fps` format & hooks show the highest live velocity/AVP/saves, kill generic titles like "The Secret Mind Trick...", and push concrete action/curiosity titles."""
+        """PAIR 1 SPECIFIC CONSTRAINTS (@loop.smooth — SATISFY LAB — `satisfy_sim_60fps`):
+- Pair 1 has completely pivoted to **Satisfy Lab (`satisfy_sim_60fps`)**: 720x1280 @ 60 FPS procedural 2D rigid-body physics-sandbox oddly-satisfying videos (rotating gapped/shattering ring escapes, musical Plinko peg cascades with individual glowing keys, timed gate avalanches, pinwheels, conveyor marble runs, growing/multiplying balls, color sorters, gravity flips) paired with 100% synthesized 48kHz stereo musical ASMR (marimba, kalimba, handpan, glass, crystal, water_drop, bubble, jelly, steel_drum, custom modal tables) — ZERO voiceover, ZERO psychology/mind-lab videos!
+- STRICT ERA ISOLATION (check `pair1_era_split` and each item's `era`):
+  1. `era="satisfy_sim_60fps"`: THE ONLY ACTIVE PRODUCTION ENGINE. Judge archetypes, ball styles, sound materials, tempos, densities, durations (16-32s), and hooks ONLY from `satisfy_sim_60fps` uploads and the DNA lift table!
+  2. `era="retired_mind_lab"` and `era="pre_pivot_legacy"`: COMPLETELY RETIRED. NEVER recommend psychology, mind tests, voiceovers, FLUX images, or CinemaFlux! Extract ONLY transferable IST posting-window insights from historical uploads.
+- In `next_trend_analyzer_directive` and `creative_experiments`, double down on the highest-lift `satisfy_sim_60fps` DNA attributes (archetype mechanics, sound materials, scales, ball shaders, hook types) while maintaining 100% novelty (never repeating the same contraption archetype)."""
         if channel_pair == "pair1"
         else """PAIR 2 SPECIFIC CONSTRAINTS (@balls.bouncy — EXTENDED UNIQUENESS LAW):
 - Pair 2 has 18 visual themes (`classic`, `neon-night`, `synthwave`, `candy`, `ocean`, `galaxy`, `sunset`, `forest`, `lava`, `ice`, `gold`, `pastel`, `monochrome`, `cyberpunk`, `aurora-ice`, `volcanic`, `emerald-matrix`, `vapor-sunset`), 33+ shapes + custom polygons, and 30 sound materials (including 10 deep jelly & tactile ASMR materials: `jelly`, `mochi`, `slime`, `handpan`, `bongo`, `tongue-drum`, `velvet`, `raindrop`, `bamboo`, `sub-marimba`, plus `rubber`, `bubble`, `thock`, `drum`, `boing`, `felt`, `marimba`, `wood`, `water`, `kalimba`, `piano`).
@@ -1478,6 +1484,7 @@ PLATFORM HEALTH DIAGNOSTICS:
 {json.dumps(deterministic_matrices["platform_health"], ensure_ascii=False)}
 
 {pair_rules}
+{dna_block}
 {rules_block}
 
 STRICT TRUTHFULNESS & ANTI-HALLUCINATION RULES:
@@ -1507,7 +1514,7 @@ Return ONLY valid JSON matching this exact schema:
   "winning_formulas": ["Specific proven visual + audio + hook + timing patterns backed by numbers (transferable traits, never locking Pair 2 to 1-2 themes/shapes)"],
   "kill_list": ["Specific visual styles, themes, durations, or posting habits proven weak — STOP immediately"],
   "creative_experiments": ["2-3 concrete, totally fresh viral experiments to run next (zero similarity to past flops or repeats)"],
-  "next_trend_analyzer_directive": "One dense, concrete creative + audio + hook + duration directive for upcoming content generation that strictly honors Pair 1 CinemaFlux 60fps (18-24s photorealistic Mind Lab) or Pair 2 10-theme/15-shape uniqueness",
+  "next_trend_analyzer_directive": "One dense, concrete creative + audio + hook + duration directive for upcoming content generation that strictly honors Pair 1 Satisfy Lab (`satisfy_sim_60fps` physics-sandbox + musical ASMR) or Pair 2 10-theme/15-shape uniqueness",
   "whatsapp_brief_for_dk": "3-4 crisp, candid human sentences with exact verified numbers, best IST timing insight, and the next strategic pivot for DK"
 }}
 """
@@ -1627,10 +1634,24 @@ def main():
             enrich_with_pravaah_metadata(state, pair, yt_data, ig_data)
             strat_all = state.get("strategy") or state.get("strategy_state") or {}
             pair_strat = strat_all.get(pair) if isinstance(strat_all, dict) else {}
+            dna_lift = None
+            dna_lift_text = ""
+            if pair == "pair1":
+                try:
+                    try:
+                        from scripts import satisfy_dna as sdna
+                    except ModuleNotFoundError:
+                        import satisfy_dna as sdna
+                    p1_sr = (state.get("store_room") or {}).get("pair1") or []
+                    dna_lift = sdna.compute_dna_lift(p1_sr, yt_data.get("videos") or [], ig_data.get("media") or [])
+                    dna_lift_text = sdna.format_lift_for_prompt(dna_lift, max_chars=1600)
+                except Exception as dl_err:
+                    print(f"[Insights] DNA lift warning: {dl_err}", flush=True)
             brain_ctx = {
                 "self_rules": state.get("self_rules") or [],
                 "kill_list": (pair_strat.get("kill_list") if isinstance(pair_strat, dict) else []) or [],
                 "last_directive": (pair_strat.get("last_directive") if isinstance(pair_strat, dict) else "") or "",
+                "dna_lift_text": dna_lift_text,
             }
             strategic_analysis = derive_strategic_observations(
                 engine=engine,
@@ -1645,6 +1666,7 @@ def main():
                 "youtube": yt_data,
                 "instagram": ig_data,
                 "strategic_analysis": strategic_analysis,
+                **({"dna_lift": dna_lift} if dna_lift is not None else {}),
             }
             print(
                 f"[Insights] {pair}: YT={yt_data.get('status')} ({yt_data.get('videos_fetched', 0)} videos) | "

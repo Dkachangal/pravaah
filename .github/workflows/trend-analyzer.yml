@@ -11,12 +11,12 @@ on:
       niche:
         description: "Target niche provided dynamically by Pravaah Brain"
         required: false
-        default: "dark psychology, hidden human behavior, cognitive biases & interactive mind experiments"
+        default: "oddly satisfying physics sandbox videos: marble runs, plinko peg boards with musical notes, rotating ring escapes, ball funnels, color sorting, domino & dynamic ball cascades with ASMR sounds"
         type: string
       instructions:
         description: "Specific trend analysis and prompt generation instructions from Brain"
         required: false
-        default: "Analyze latest viral YouTube Shorts & Instagram Reels in human psychology, hidden behavior, and mind hacks, and author 3 original voice-narrated 60fps editorial motion-graphics episode blueprints with seamless narrative loops."
+        default: "Analyze live viral oddly-satisfying physics Shorts/Reels plus our own DNA lift, identify what drives viewer retention and replays, and invent 3 completely unique 720p 60fps procedural physics-sandbox blueprints with musical ASMR sound design."
         type: string
       count:
         description: "Number of content prompts to generate (1-6)"

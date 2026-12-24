@@ -1,0 +1,254 @@
+"""Satisfy Lab Self-Learning DNA Engine (Pair 1).
+
+Joins Pair 1 store_room records (which carry measured physics/visual/audio `dna` tags)
+against real YouTube Shorts and Instagram Reels performance to discover what drives
+viewer attention, compute per-attribute lift, prevent repetitive concepts, and guide
+Pravaah's Explore / Exploit loop automatically.
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections import defaultdict
+from typing import Any
+
+KEY_DNA_ATTRS = (
+    "archetype",
+    "layout",
+    "motion",
+    "ball_style",
+    "static_style",
+    "sound_material",
+    "scale",
+    "palette_family",
+    "tempo",
+    "density",
+    "hook_type",
+    "camera",
+    "duration_bucket",
+)
+
+
+def _extract_ids(rec: dict[str, Any]) -> tuple[str, str]:
+    plats = rec.get("platforms") if isinstance(rec.get("platforms"), dict) else {}
+    yt_p = plats.get("youtube") if isinstance(plats.get("youtube"), dict) else {}
+    ig_p = plats.get("instagram") if isinstance(plats.get("instagram"), dict) else {}
+    yt_id = str(rec.get("yt_video_id") or rec.get("youtube_video_id") or yt_p.get("youtube_video_id") or yt_p.get("video_id") or "").strip()
+    ig_id = str(rec.get("ig_media_id") or ig_p.get("media_id") or ig_p.get("ig_media_id") or ig_p.get("id") or "").strip()
+    return yt_id, ig_id
+
+
+def _norm_title(s: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(s or "").lower()).strip()
+
+
+def dna_signature(dna: dict[str, Any] | None) -> str:
+    if not isinstance(dna, dict) or not dna:
+        return ""
+    parts = []
+    for k in ("archetype", "layout", "motion", "ball_style", "sound_material", "scale", "palette_family"):
+        v = str(dna.get(k) or "").strip().lower()
+        if v:
+            parts.append(f"{k}={v}")
+    return "|".join(parts)
+
+
+def dna_too_similar(a: dict[str, Any] | None, b: dict[str, Any] | None) -> tuple[bool, str]:
+    """Return (is_similar, reason). Prevents recycling the same archetype or near-identical combo."""
+    if not isinstance(a, dict) or not isinstance(b, dict) or not a or not b:
+        return False, ""
+    aa = str(a.get("archetype") or "").strip().lower()
+    bb = str(b.get("archetype") or "").strip().lower()
+    if aa and bb and aa == bb:
+        return True, f"same archetype '{aa}'"
+    compare_keys = ("layout", "motion", "ball_style", "sound_material", "palette_family", "hook_type", "scale")
+    shared = []
+    for k in compare_keys:
+        va = str(a.get(k) or "").strip().lower()
+        vb = str(b.get(k) or "").strip().lower()
+        if va and vb and va == vb:
+            shared.append(f"{k}={va}")
+    if len(shared) >= 4:
+        return True, f"{len(shared)} identical DNA attributes ({', '.join(shared[:4])})"
+    return False, ""
+
+
+def compute_dna_lift(
+    store_room_pair1: list[dict[str, Any]] | None,
+    yt_videos_compact: list[dict[str, Any]] | None,
+    ig_media: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Join DNA-tagged Pair 1 videos with YT + IG analytics and compute per-attribute view lift."""
+    yt_by_id: dict[str, dict[str, Any]] = {}
+    yt_by_title: dict[str, dict[str, Any]] = {}
+    for v in yt_videos_compact or []:
+        if not isinstance(v, dict):
+            continue
+        vid = str(v.get("id") or v.get("video_id") or "").strip()
+        if vid:
+            yt_by_id[vid] = v
+        nt = _norm_title(v.get("title"))
+        if nt:
+            yt_by_title[nt] = v
+
+    ig_by_id: dict[str, dict[str, Any]] = {}
+    for m in ig_media or []:
+        if not isinstance(m, dict):
+            continue
+        mid = str(m.get("id") or m.get("media_id") or "").strip()
+        if mid:
+            ig_by_id[mid] = m
+
+    joined: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for rec in store_room_pair1 or []:
+        if not isinstance(rec, dict):
+            continue
+        dna = rec.get("dna")
+        if not isinstance(dna, dict) or not dna:
+            continue
+        yt_id, ig_id = _extract_ids(rec)
+        yt_row = yt_by_id.get(yt_id) if yt_id else None
+        if yt_row is None:
+            for tfield in (rec.get("yt_title"), rec.get("concept_title")):
+                nt = _norm_title(tfield)
+                if nt and nt in yt_by_title:
+                    yt_row = yt_by_title[nt]
+                    break
+        ig_row = ig_by_id.get(ig_id) if ig_id else None
+        if yt_row is None and ig_row is None:
+            continue
+
+        dedup_k = yt_id or ig_id or str(rec.get("video_id") or rec.get("prompt_id") or "")
+        if dedup_k in seen_keys:
+            continue
+        seen_keys.add(dedup_k)
+
+        yt_views = float((yt_row or {}).get("views") or 0)
+        ig_views = float((ig_row or {}).get("views") or (ig_row or {}).get("plays") or 0)
+        total_views = yt_views + ig_views
+        avp = float((yt_row or {}).get("avg_view_percentage") or (yt_row or {}).get("avp") or 0)
+        ig_watch = float((ig_row or {}).get("avg_watch_time_sec") or 0)
+        likes = float((yt_row or {}).get("likes") or 0) + float((ig_row or {}).get("likes") or 0)
+        comments = float((yt_row or {}).get("comments") or 0) + float((ig_row or {}).get("comments") or 0)
+
+        joined.append({
+            "video_id": str(rec.get("video_id") or rec.get("prompt_id") or ""),
+            "title": str(rec.get("yt_title") or rec.get("concept_title") or "")[:72],
+            "yt_views": int(yt_views),
+            "ig_views": int(ig_views),
+            "total_views": int(total_views),
+            "avp": round(avp, 1),
+            "ig_watch_sec": round(ig_watch, 2),
+            "eng_rate": round(((likes + comments * 3.0) / max(1.0, total_views)) * 100.0, 2),
+            "driver_tested": str(rec.get("driver_tested") or "")[:120],
+            "dna": dna,
+        })
+
+    n_tagged = len(joined)
+    if n_tagged == 0:
+        return {
+            "n_tagged": 0,
+            "channel_mean_views": 0.0,
+            "attributes": {},
+            "top": [],
+            "bottom": [],
+            "best_combos": [],
+        }
+
+    mean_views = sum(j["total_views"] for j in joined) / float(n_tagged)
+    denom = max(1.0, mean_views)
+
+    attr_buckets: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    combo_buckets: dict[str, list[float]] = defaultdict(list)
+    for j in joined:
+        dna = j["dna"]
+        tv = float(j["total_views"])
+        for k in KEY_DNA_ATTRS:
+            val = str(dna.get(k) or "").strip().lower()
+            if val:
+                attr_buckets[k][val].append(tv)
+        arch = str(dna.get("archetype") or "").strip().lower()
+        snd = str(dna.get("sound_material") or "").strip().lower()
+        sty = str(dna.get("ball_style") or "").strip().lower()
+        if arch and snd:
+            combo_buckets[f"{arch}+{snd}+{sty}"].append(tv)
+
+    attributes: dict[str, dict[str, dict[str, Any]]] = {}
+    for k, val_map in attr_buckets.items():
+        ranked = {}
+        for val, arr in sorted(val_map.items(), key=lambda kv: -(sum(kv[1]) / len(kv[1]))):
+            mv = sum(arr) / float(len(arr))
+            ranked[val] = {
+                "n": len(arr),
+                "mean_views": round(mv, 1),
+                "lift": round(mv / denom, 2),
+            }
+        attributes[k] = ranked
+
+    best_combos = [
+        {"combo": ck, "n": len(arr), "mean_views": round(sum(arr) / len(arr), 1), "lift": round((sum(arr) / len(arr)) / denom, 2)}
+        for ck, arr in sorted(combo_buckets.items(), key=lambda kv: -(sum(kv[1]) / len(kv[1])))[:6]
+    ]
+
+    sorted_vids = sorted(joined, key=lambda x: -x["total_views"])
+    return {
+        "n_tagged": n_tagged,
+        "channel_mean_views": round(mean_views, 1),
+        "attributes": attributes,
+        "top": sorted_vids[:4],
+        "bottom": sorted_vids[-3:] if n_tagged >= 4 else [],
+        "best_combos": best_combos,
+    }
+
+
+def explore_exploit_mode(lift: dict[str, Any] | None) -> tuple[str, str]:
+    n = int((lift or {}).get("n_tagged") or 0)
+    if n < 6:
+        return (
+            "explore",
+            f"EXPLORE MODE ({n}/6 DNA-tagged Satisfy videos measured so far): Test wildly diverse contraption archetypes, ball materials, acoustic scales, tempos, and hooks across every batch so we discover breakout viral winners fast!",
+        )
+    if n < 14:
+        return (
+            "mixed",
+            f"BALANCED LEARN MODE ({n} Satisfy videos measured): Build ~50% of this batch by evolving/combining our highest-lift DNA attributes (lift >= 1.2x), and ~50% exploring bold brand-new viral physics mechanics!",
+        )
+    return (
+        "exploit",
+        f"EXPLOIT + MUTATE MODE ({n} Satisfy videos measured): Dedicate ~70% of blueprints to high-lift winning DNA combinations (mutating one bold twist each time — never duplicating!) and ~30% to fresh wildcard experiments!",
+    )
+
+
+def format_lift_for_prompt(lift: dict[str, Any] | None, max_chars: int = 1600) -> str:
+    if not isinstance(lift, dict) or not lift.get("n_tagged"):
+        return "No published Satisfy Lab DNA videos measured yet — fresh start! Explore diverse viral physics archetypes."
+    mode, guidance = explore_exploit_mode(lift)
+    lines = [
+        f"SATISFY LAB DNA PERFORMANCE ({lift['n_tagged']} published videos, mean={lift['channel_mean_views']} combined YT+IG views) | MODE={mode.upper()}:",
+        guidance,
+    ]
+    top = lift.get("top") or []
+    if top:
+        lines.append("TOP WINNERS:")
+        for v in top[:3]:
+            d = v.get("dna") or {}
+            lines.append(f"  + {v['title']} -> YT {v['yt_views']}v (AVP {v['avp']}%), IG {v['ig_views']}v | arch={d.get('archetype')}, sound={d.get('sound_material')}/{d.get('scale')}, style={d.get('ball_style')}, density={d.get('density')}")
+    bot = lift.get("bottom") or []
+    if bot:
+        lines.append("LOWEST PERFORMERS (avoid repeating these combos):")
+        for v in bot[:2]:
+            d = v.get("dna") or {}
+            lines.append(f"  - {v['title']} -> YT {v['yt_views']}v, IG {v['ig_views']}v | arch={d.get('archetype')}, sound={d.get('sound_material')}, style={d.get('ball_style')}")
+    attrs = lift.get("attributes") or {}
+    highlights = []
+    for k in ("archetype", "sound_material", "ball_style", "tempo", "density", "hook_type", "duration_bucket"):
+        vm = attrs.get(k) or {}
+        if len(vm) >= 2:
+            best_k, best_v = next(iter(vm.items()))
+            worst_k, worst_v = list(vm.items())[-1]
+            highlights.append(f"{k}: best={best_k} ({best_v['lift']}x, n={best_v['n']}) vs low={worst_k} ({worst_v['lift']}x)")
+    if highlights:
+        lines.append("ATTRIBUTE LIFTS: " + " | ".join(highlights))
+    txt = "\n".join(lines)
+    return txt[:max_chars]
