@@ -1,30 +1,39 @@
-"""Satisfy Lab Self-Learning DNA Engine (Pair 1).
+"""Harmonic 3D Sculpture Self-Learning DNA Engine (Pair 1 — @loop.smooth).
 
-Joins Pair 1 store_room records (which carry measured physics/visual/audio `dna` tags)
+Joins Pair 1 store_room records (which carry measured mathematical shape, pedestal,
+background, color palette, bead finish, wave mode & velvety audio `dna` tags)
 against real YouTube Shorts and Instagram Reels performance to discover what drives
-viewer attention, compute per-attribute lift, prevent repetitive concepts, and guide
-Pravaah's Explore / Exploit loop automatically.
+viewer attention, rank winning color schemes & sounds, prevent repeating shapes
+(by both name AND geometric radial-Fourier fingerprint), and guide Pravaah's
+autonomous Explore / Exploit self-upgrade loop.
 """
 from __future__ import annotations
 
-import json
 import re
 from collections import defaultdict
 from typing import Any
 
+try:
+    from scripts.harmonic_shapes import contour_similarity
+except ModuleNotFoundError:
+    try:
+        from harmonic_shapes import contour_similarity
+    except ModuleNotFoundError:
+        def contour_similarity(fp_a: Any, fp_b: Any) -> float:  # type: ignore
+            return 0.0
+
 KEY_DNA_ATTRS = (
     "archetype",
-    "layout",
-    "motion",
-    "ball_style",
-    "static_style",
-    "sound_material",
-    "scale",
-    "palette_family",
-    "tempo",
-    "density",
-    "hook_type",
-    "camera",
+    "contour_mode",
+    "layout",          # 3D pedestal style (marble_disc, obsidian_mirror, liquid_ripple_pool, etc.)
+    "bg_style",        # 3D atmospheric background style
+    "motion",          # wave_mode (classic_pendulum, reverse_pendulum, butterfly_v_wave, spiral_twist_wave)
+    "ball_style",      # bead_finish (ceramic_gloss, metallic_pearl, crystal_gem, velvet_neon)
+    "sound_material",  # velvety melodic instrument
+    "scale",           # musical scale
+    "palette_family",  # color scheme (explicitly tracked for winning-view color selection!)
+    "finale_order",
+    "layer_count",
     "duration_bucket",
 )
 
@@ -46,7 +55,7 @@ def dna_signature(dna: dict[str, Any] | None) -> str:
     if not isinstance(dna, dict) or not dna:
         return ""
     parts = []
-    for k in ("archetype", "layout", "motion", "ball_style", "sound_material", "scale", "palette_family"):
+    for k in ("archetype", "contour_mode", "layout", "bg_style", "motion", "palette_family", "sound_material"):
         v = str(dna.get(k) or "").strip().lower()
         if v:
             parts.append(f"{k}={v}")
@@ -54,14 +63,22 @@ def dna_signature(dna: dict[str, Any] | None) -> str:
 
 
 def dna_too_similar(a: dict[str, Any] | None, b: dict[str, Any] | None) -> tuple[bool, str]:
-    """Return (is_similar, reason). Prevents recycling the same archetype or near-identical combo."""
+    """Return (is_similar, reason). Prevents recycling any shape name, silhouette, or near-identical combo."""
     if not isinstance(a, dict) or not isinstance(b, dict) or not a or not b:
         return False, ""
-    aa = str(a.get("archetype") or "").strip().lower()
-    bb = str(b.get("archetype") or "").strip().lower()
+    aa = str(a.get("shape_name") or a.get("archetype") or "").strip().lower()
+    bb = str(b.get("shape_name") or b.get("archetype") or "").strip().lower()
     if aa and bb and aa == bb:
-        return True, f"same archetype '{aa}'"
-    compare_keys = ("layout", "motion", "ball_style", "sound_material", "palette_family", "hook_type", "scale")
+        return True, f"same shape '{aa}'"
+    # Geometric radial-Fourier shape similarity check
+    fp_a = a.get("shape_fingerprint")
+    fp_b = b.get("shape_fingerprint")
+    if isinstance(fp_a, list) and isinstance(fp_b, list) and len(fp_a) == len(fp_b) and fp_a:
+        sim = contour_similarity(fp_a, fp_b)
+        if sim >= 0.84:
+            return True, f"geometric silhouette overlap ({sim:.2f})"
+    # Allow tasteful sound reuse across different shapes, but prevent near-identical visual/base/palette clones
+    compare_keys = ("layout", "bg_style", "motion", "ball_style", "palette_family", "contour_mode")
     shared = []
     for k in compare_keys:
         va = str(a.get(k) or "").strip().lower()
@@ -69,7 +86,7 @@ def dna_too_similar(a: dict[str, Any] | None, b: dict[str, Any] | None) -> tuple
         if va and vb and va == vb:
             shared.append(f"{k}={va}")
     if len(shared) >= 4:
-        return True, f"{len(shared)} identical DNA attributes ({', '.join(shared[:4])})"
+        return True, f"{len(shared)} identical visual/stage attributes ({', '.join(shared[:4])})"
     return False, ""
 
 
@@ -78,7 +95,7 @@ def compute_dna_lift(
     yt_videos_compact: list[dict[str, Any]] | None,
     ig_media: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Join DNA-tagged Pair 1 videos with YT + IG analytics and compute per-attribute view lift."""
+    """Join DNA-tagged Pair 1 Harmonic Sculpture videos with YT + IG analytics and compute per-attribute lift."""
     yt_by_id: dict[str, dict[str, Any]] = {}
     yt_by_title: dict[str, dict[str, Any]] = {}
     for v in yt_videos_compact or []:
@@ -154,6 +171,7 @@ def compute_dna_lift(
             "top": [],
             "bottom": [],
             "best_combos": [],
+            "top_palettes": [],
         }
 
     mean_views = sum(j["total_views"] for j in joined) / float(n_tagged)
@@ -168,11 +186,11 @@ def compute_dna_lift(
             val = str(dna.get(k) or "").strip().lower()
             if val:
                 attr_buckets[k][val].append(tv)
-        arch = str(dna.get("archetype") or "").strip().lower()
+        pal = str(dna.get("palette_family") or "").strip().lower()
+        base = str(dna.get("layout") or "").strip().lower()
         snd = str(dna.get("sound_material") or "").strip().lower()
-        sty = str(dna.get("ball_style") or "").strip().lower()
-        if arch and snd:
-            combo_buckets[f"{arch}+{snd}+{sty}"].append(tv)
+        if pal and base:
+            combo_buckets[f"{pal}+{base}+{snd}"].append(tv)
 
     attributes: dict[str, dict[str, dict[str, Any]]] = {}
     for k, val_map in attr_buckets.items():
@@ -186,6 +204,10 @@ def compute_dna_lift(
             }
         attributes[k] = ranked
 
+    top_palettes = [
+        {"palette": pk, **pv}
+        for pk, pv in list((attributes.get("palette_family") or {}).items())[:5]
+    ]
     best_combos = [
         {"combo": ck, "n": len(arr), "mean_views": round(sum(arr) / len(arr), 1), "lift": round((sum(arr) / len(arr)) / denom, 2)}
         for ck, arr in sorted(combo_buckets.items(), key=lambda kv: -(sum(kv[1]) / len(kv[1])))[:6]
@@ -199,6 +221,7 @@ def compute_dna_lift(
         "top": sorted_vids[:4],
         "bottom": sorted_vids[-3:] if n_tagged >= 4 else [],
         "best_combos": best_combos,
+        "top_palettes": top_palettes,
     }
 
 
@@ -207,42 +230,56 @@ def explore_exploit_mode(lift: dict[str, Any] | None) -> tuple[str, str]:
     if n < 6:
         return (
             "explore",
-            f"EXPLORE MODE ({n}/6 DNA-tagged Satisfy videos measured so far): Test wildly diverse contraption archetypes, ball materials, acoustic scales, tempos, and hooks across every batch so we discover breakout viral winners fast!",
+            f"EXPLORE MODE ({n}/6 Harmonic Sculpture videos measured): Test wildly diverse mathematical contours (custom splines, superformulas, polar harmonics), personalized 3D pedestals, studio backgrounds, winning color palettes & velvety melodic instruments to discover breakout viral winners fast!",
         )
     if n < 14:
         return (
             "mixed",
-            f"BALANCED LEARN MODE ({n} Satisfy videos measured): Build ~50% of this batch by evolving/combining our highest-lift DNA attributes (lift >= 1.2x), and ~50% exploring bold brand-new viral physics mechanics!",
+            f"BALANCED LEARN MODE ({n} Harmonic Sculpture videos measured): Build ~50% using our highest-view color palettes, pedestals & melodic sounds (lift >= 1.2x) paired with brand-new never-seen shapes, and ~50% bold fresh visual/acoustic experiments!",
         )
     return (
         "exploit",
-        f"EXPLOIT + MUTATE MODE ({n} Satisfy videos measured): Dedicate ~70% of blueprints to high-lift winning DNA combinations (mutating one bold twist each time — never duplicating!) and ~30% to fresh wildcard experiments!",
+        f"EXPLOIT + MUTATE MODE ({n} Harmonic Sculpture videos measured): Dedicate ~70% to proven high-view color schemes, bases & soothing instruments (always with brand-new never-repeated mathematical shapes!) and ~30% to fresh wildcard aesthetics!",
     )
 
 
 def format_lift_for_prompt(lift: dict[str, Any] | None, max_chars: int = 1600) -> str:
     if not isinstance(lift, dict) or not lift.get("n_tagged"):
-        return "No published Satisfy Lab DNA videos measured yet — fresh start! Explore diverse viral physics archetypes."
+        return (
+            "FRESH START (0 Harmonic 3D Sculpture videos published yet): "
+            "Draw initial color inspiration from proven viral high-contrast palettes across our channel history "
+            "(luminous molten gold/ruby, synthwave magenta/electric cyan, emerald jade/pearl, royal sapphire/ice gold, sunset coral/amber) "
+            "paired with custom complementary dark/marble 3D pedestals — and explore widely diverse mathematical shapes!"
+        )
     mode, guidance = explore_exploit_mode(lift)
     lines = [
-        f"SATISFY LAB DNA PERFORMANCE ({lift['n_tagged']} published videos, mean={lift['channel_mean_views']} combined YT+IG views) | MODE={mode.upper()}:",
+        f"HARMONIC SCULPTURE DNA PERFORMANCE ({lift['n_tagged']} published videos, mean={lift['channel_mean_views']} combined YT+IG views) | MODE={mode.upper()}:",
         guidance,
     ]
+    top_pals = lift.get("top_palettes") or []
+    if top_pals:
+        lines.append("HIGHEST-SCORING COLOR PALETTES: " + ", ".join(f"{p['palette']} ({p['lift']}x, avg {p['mean_views']}v)" for p in top_pals[:4]))
     top = lift.get("top") or []
     if top:
         lines.append("TOP WINNERS:")
         for v in top[:3]:
             d = v.get("dna") or {}
-            lines.append(f"  + {v['title']} -> YT {v['yt_views']}v (AVP {v['avp']}%), IG {v['ig_views']}v | arch={d.get('archetype')}, sound={d.get('sound_material')}/{d.get('scale')}, style={d.get('ball_style')}, density={d.get('density')}")
+            lines.append(
+                f"  + {v['title']} -> YT {v['yt_views']}v (AVP {v['avp']}%), IG {v['ig_views']}v | "
+                f"shape={d.get('archetype')}, palette={d.get('palette_family')}, base={d.get('layout')}, bg={d.get('bg_style')}, sound={d.get('sound_material')}/{d.get('scale')}"
+            )
     bot = lift.get("bottom") or []
     if bot:
-        lines.append("LOWEST PERFORMERS (avoid repeating these combos):")
+        lines.append("LOWEST PERFORMERS (avoid repeating these visual/stage combos):")
         for v in bot[:2]:
             d = v.get("dna") or {}
-            lines.append(f"  - {v['title']} -> YT {v['yt_views']}v, IG {v['ig_views']}v | arch={d.get('archetype')}, sound={d.get('sound_material')}, style={d.get('ball_style')}")
+            lines.append(
+                f"  - {v['title']} -> YT {v['yt_views']}v, IG {v['ig_views']}v | "
+                f"shape={d.get('archetype')}, palette={d.get('palette_family')}, base={d.get('layout')}, sound={d.get('sound_material')}"
+            )
     attrs = lift.get("attributes") or {}
     highlights = []
-    for k in ("archetype", "sound_material", "ball_style", "tempo", "density", "hook_type", "duration_bucket"):
+    for k in ("palette_family", "layout", "bg_style", "sound_material", "ball_style", "motion", "contour_mode"):
         vm = attrs.get(k) or {}
         if len(vm) >= 2:
             best_k, best_v = next(iter(vm.items()))
@@ -250,5 +287,4 @@ def format_lift_for_prompt(lift: dict[str, Any] | None, max_chars: int = 1600) -
             highlights.append(f"{k}: best={best_k} ({best_v['lift']}x, n={best_v['n']}) vs low={worst_k} ({worst_v['lift']}x)")
     if highlights:
         lines.append("ATTRIBUTE LIFTS: " + " | ".join(highlights))
-    txt = "\n".join(lines)
-    return txt[:max_chars]
+    return "\n".join(lines)[:max_chars]

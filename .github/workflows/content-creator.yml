@@ -75,7 +75,7 @@ jobs:
           print("[Preflight] Required secrets present.")
           EOF
 
-      - name: Generate Satisfy Lab 60fps Physics Video & Upload to Google Drive
+      - name: Generate Harmonic 3D Sculpture (1080p60 / 720p60 fallback) & Upload to Google Drive
         env:
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -98,7 +98,7 @@ jobs:
       - name: Verify rendered output files
         if: always()
         run: |
-          ls -lh *.mp4 video_generation_output.json satisfy_spec_*.json qa_*.png 2>/dev/null || true
+          ls -lh *.mp4 video_generation_output.json harmonic_spec_*.json qa_*.png 2>/dev/null || true
 
       - name: Upload rendered video, spec, QA sheet & metadata artifact
         if: always()
@@ -108,7 +108,7 @@ jobs:
           path: |
             *.mp4
             video_generation_output.json
-            satisfy_spec_*.json
+            harmonic_spec_*.json
             qa_*.png
           retention-days: 7
           if-no-files-found: ignore

@@ -782,8 +782,9 @@ def main():
         size_bytes = download_video_from_drive(drive_file_id, local_mp4)
         print(f"[Uploader] Downloaded {size_bytes} bytes -> {local_mp4}", flush=True)
 
-        # Hard pre-upload 720x1280 @ 60fps verification (never upload 30fps or low-res video)
+        # Hard pre-upload 1080x1920 (primary) or 720x1280 (fallback) @ 60fps verification
         import shutil, subprocess
+        src_w, src_h = 0, 0
         if shutil.which("ffprobe"):
             pr = subprocess.run(
                 ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate,r_frame_rate", "-of", "json", local_mp4],
@@ -791,6 +792,7 @@ def main():
             )
             vs = (json.loads(pr.stdout).get("streams") or [{}])[0]
             vw, vh = int(vs.get("width") or 0), int(vs.get("height") or 0)
+            src_w, src_h = vw, vh
             def _u_rate(rs):
                 s = str(rs or "0/1")
                 if "/" in s:
@@ -799,8 +801,33 @@ def main():
                 return float(s or 0)
             afps, rfps = _u_rate(vs.get("avg_frame_rate")), _u_rate(vs.get("r_frame_rate"))
             print(f"[Uploader QA] {video_id}: {vw}x{vh} @ avg={afps:.2f}fps r={rfps:.2f}fps", flush=True)
-            if vw != 720 or vh != 1280 or afps < 59.5 or rfps < 59.5:
-                raise RuntimeError(f"Upload blocked: mandatory 720x1280 @ 60fps required, got {vw}x{vh} @ avg={afps:.2f}fps r={rfps:.2f}fps")
+            res_ok = (vw == 1080 and vh == 1920) or (vw == 720 and vh == 1280)
+            if not res_ok or afps < 59.5 or rfps < 59.5:
+                raise RuntimeError(f"Upload blocked: mandatory 1080x1920 or 720x1280 @ 60fps required, got {vw}x{vh} @ avg={afps:.2f}fps r={rfps:.2f}fps")
+
+        fallback_720_cache = {"path": None}
+
+        def _get_720p60_fallback():
+            if fallback_720_cache["path"] and os.path.exists(fallback_720_cache["path"]):
+                return fallback_720_cache["path"]
+            if not shutil.which("ffmpeg"):
+                return None
+            out720 = f"{video_id}_fallback_720p60.mp4"
+            subprocess.run([
+                "ffmpeg", "-y", "-loglevel", "error", "-i", local_mp4,
+                "-vf", "scale=720:1280:out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+                "-profile:v", "high", "-level:v", "4.2", "-pix_fmt", "yuv420p",
+                "-fps_mode", "cfr", "-r", "60", "-video_track_timescale", "60000",
+                "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
+                "-bf", "2", "-refs", "3",
+                "-maxrate", "4800k", "-bufsize", "9600k",
+                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k",
+                "-movflags", "+faststart", out720,
+            ], check=True)
+            fallback_720_cache["path"] = out720
+            return out720
 
         meta = build_aesthetic_metadata(
             video_rec,
@@ -821,7 +848,7 @@ def main():
                 print(f"[Uploader] YouTube already published ({results['youtube'].get('url')}); skipping duplicate.", flush=True)
             else:
                 try:
-                    print(f"[Uploader] Publishing to YouTube Shorts ({args.channel_pair})...", flush=True)
+                    print(f"[Uploader] Publishing to YouTube Shorts ({args.channel_pair}, {src_w}x{src_h}@60fps)...", flush=True)
                     results["youtube"] = upload_to_youtube_shorts(
                         local_mp4,
                         yt_tok=creds["yt_token"],
@@ -829,11 +856,33 @@ def main():
                         privacy_status=args.privacy,
                         channel_pair=args.channel_pair,
                     )
+                    results["youtube"]["uploaded_resolution"] = f"{src_w}x{src_h}" if src_w else "1080x1920"
                     print(f"[Uploader] YouTube published: {results['youtube']['url']}", flush=True)
                 except Exception as yt_err:
-                    errors["youtube"] = str(yt_err)
-                    results["youtube"] = {"status": "failed", "error": str(yt_err), "error_type": classify_error(yt_err)}
-                    print(f"[Uploader YT ERROR] {yt_err}", file=sys.stderr, flush=True)
+                    err_kind = classify_error(yt_err)
+                    if src_w > 720 and err_kind not in ("auth", "quota"):
+                        print(f"[Uploader YT] 1080p60 failed ({yt_err}); running single 720p60 fallback try...", flush=True)
+                        try:
+                            fb720 = _get_720p60_fallback()
+                            if not fb720:
+                                raise yt_err
+                            results["youtube"] = upload_to_youtube_shorts(
+                                fb720,
+                                yt_tok=creds["yt_token"],
+                                meta=meta,
+                                privacy_status=args.privacy,
+                                channel_pair=args.channel_pair,
+                            )
+                            results["youtube"]["uploaded_resolution"] = "720x1280"
+                            print(f"[Uploader] YouTube published via 720p60 fallback: {results['youtube']['url']}", flush=True)
+                        except Exception as yt_err2:
+                            errors["youtube"] = str(yt_err2)
+                            results["youtube"] = {"status": "failed", "error": str(yt_err2), "error_type": classify_error(yt_err2)}
+                            print(f"[Uploader YT ERROR (720p fallback)] {yt_err2}", file=sys.stderr, flush=True)
+                    else:
+                        errors["youtube"] = str(yt_err)
+                        results["youtube"] = {"status": "failed", "error": str(yt_err), "error_type": err_kind}
+                        print(f"[Uploader YT ERROR] {yt_err}", file=sys.stderr, flush=True)
 
         if want_ig:
             if ig_already_done:
@@ -841,6 +890,7 @@ def main():
             else:
                 try:
                     ig_mp4 = local_mp4
+                    ig_res_label = f"{src_w}x{src_h}" if src_w else "1080x1920"
                     if shutil.which("ffprobe") and shutil.which("ffmpeg"):
                         try:
                             pr_ig = subprocess.run(
@@ -856,28 +906,33 @@ def main():
                             tb_ig = str(vs_ig.get("time_base") or "")
                             bf_ig = int(vs_ig.get("has_b_frames") or 0)
                             pix_ig = str(vs_ig.get("pix_fmt") or "")
-                            ig_ok = (pix_ig == "yuv420p" and ar_ig == 48000 and tb_ig == "1/60000" and bf_ig <= 2 and 0 < br_ig <= 5_400_000)
-                            print(f"[Uploader IG 60fps Check] br={br_ig/1e6:.2f}Mbps ar={ar_ig}Hz tb={tb_ig} bf={bf_ig} -> compliant={ig_ok}", flush=True)
+                            is_1080 = (src_w >= 1080)
+                            max_br = 9_600_000 if is_1080 else 5_400_000
+                            ig_ok = (pix_ig == "yuv420p" and ar_ig == 48000 and tb_ig == "1/60000" and bf_ig <= 2 and 0 < br_ig <= max_br)
+                            print(f"[Uploader IG 60fps Check] {ig_res_label} br={br_ig/1e6:.2f}Mbps ar={ar_ig}Hz tb={tb_ig} bf={bf_ig} -> compliant={ig_ok}", flush=True)
                             if not ig_ok:
-                                ig_mp4 = f"{video_id}_ig60.mp4"
+                                target_w, target_h = (1080, 1920) if is_1080 else (720, 1280)
+                                target_max = "8500k" if is_1080 else "4800k"
+                                target_buf = "17000k" if is_1080 else "9600k"
+                                ig_mp4 = f"{video_id}_ig60_{target_w}.mp4"
                                 subprocess.run([
                                     "ffmpeg", "-y", "-loglevel", "error", "-i", local_mp4,
-                                    "-vf", "scale=720:1280:out_color_matrix=bt709:out_range=tv,format=yuv420p",
-                                    "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                                    "-vf", f"scale={target_w}:{target_h}:out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                                    "-c:v", "libx264", "-preset", "medium", "-crf", "19",
                                     "-profile:v", "high", "-level:v", "4.2", "-pix_fmt", "yuv420p",
                                     "-fps_mode", "cfr", "-r", "60", "-video_track_timescale", "60000",
                                     "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
                                     "-bf", "2", "-refs", "3",
-                                    "-maxrate", "4800k", "-bufsize", "9600k",
+                                    "-maxrate", target_max, "-bufsize", target_buf,
                                     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                                     "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k",
                                     "-movflags", "+faststart", ig_mp4,
                                 ], check=True)
-                                print(f"[Uploader IG 60fps Normalizer] Ready -> {ig_mp4}", flush=True)
+                                print(f"[Uploader IG 60fps Normalizer] Ready ({target_w}x{target_h}) -> {ig_mp4}", flush=True)
                         except Exception as norm_err:
                             print(f"[Uploader IG 60fps Normalizer] Warning: {norm_err}", flush=True)
                             ig_mp4 = local_mp4
-                    print(f"[Uploader] Publishing to Instagram Reels ({args.channel_pair})...", flush=True)
+                    print(f"[Uploader] Publishing to Instagram Reels ({args.channel_pair}, {ig_res_label}@60fps)...", flush=True)
                     results["instagram"] = upload_to_instagram_reels(
                         ig_mp4,
                         ig_user_id=creds["ig_user_id"],
@@ -885,11 +940,33 @@ def main():
                         meta=meta,
                         channel_pair=args.channel_pair,
                     )
+                    results["instagram"]["uploaded_resolution"] = ig_res_label
                     print(f"[Uploader] Instagram published: {results['instagram']['url']}", flush=True)
                 except Exception as ig_err:
-                    errors["instagram"] = str(ig_err)
-                    results["instagram"] = {"status": "failed", "error": str(ig_err), "error_type": classify_error(ig_err)}
-                    print(f"[Uploader IG ERROR] {ig_err}", file=sys.stderr, flush=True)
+                    err_kind = classify_error(ig_err)
+                    if src_w > 720 and err_kind not in ("auth", "quota"):
+                        print(f"[Uploader IG] 1080p60 failed ({ig_err}); running single 720p60 fallback try...", flush=True)
+                        try:
+                            fb720 = _get_720p60_fallback()
+                            if not fb720:
+                                raise ig_err
+                            results["instagram"] = upload_to_instagram_reels(
+                                fb720,
+                                ig_user_id=creds["ig_user_id"],
+                                ig_access_token=creds["ig_access_token"],
+                                meta=meta,
+                                channel_pair=args.channel_pair,
+                            )
+                            results["instagram"]["uploaded_resolution"] = "720x1280"
+                            print(f"[Uploader] Instagram published via 720p60 fallback: {results['instagram']['url']}", flush=True)
+                        except Exception as ig_err2:
+                            errors["instagram"] = str(ig_err2)
+                            results["instagram"] = {"status": "failed", "error": str(ig_err2), "error_type": classify_error(ig_err2)}
+                            print(f"[Uploader IG ERROR (720p fallback)] {ig_err2}", file=sys.stderr, flush=True)
+                    else:
+                        errors["instagram"] = str(ig_err)
+                        results["instagram"] = {"status": "failed", "error": str(ig_err), "error_type": err_kind}
+                        print(f"[Uploader IG ERROR] {ig_err}", file=sys.stderr, flush=True)
 
         any_success = any(
             isinstance(v, dict) and v.get("status") == "published"

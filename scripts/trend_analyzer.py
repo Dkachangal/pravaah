@@ -612,12 +612,12 @@ def main():
     ap.add_argument(
         "--niche",
         default=env("INPUT_NICHE")
-        or "oddly satisfying physics sandbox videos: marble runs, plinko peg boards with musical notes, rotating ring escapes, ball funnels, color sorting, domino & dynamic ball cascades with ASMR sounds",
+        or "oddly satisfying 3D harmonic bouncing concentric bead-contour sculptures: custom mathematical patterns, spline silhouettes, superformulas & glowing lights-out pendulum-wave melodies on personalized 3D pedestals",
     )
     ap.add_argument(
         "--instructions",
         default=env("INPUT_INSTRUCTIONS")
-        or "Analyze live viral oddly-satisfying physics Shorts/Reels plus our own DNA performance lift, identify what drives viewer retention and replays, and invent 3 completely unique 720p 60fps procedural physics-sandbox blueprints with musical ASMR sound design.",
+        or "Analyze live viral oddly-satisfying bouncing harmonic sculpture Shorts/Reels plus our own DNA color/sound performance lift, and invent 3 completely unique 1080p 60fps zero-text mathematical 3D bead-contour pendulum-wave sculpture blueprints with personalized backgrounds, custom pedestals, data-driven color palettes, and velvety soothing melodic sound.",
     )
     ap.add_argument("--count", type=int, default=int(env("INPUT_COUNT", "3") or 3))
     a = ap.parse_args()
@@ -630,7 +630,7 @@ def main():
     worker = clean_url(env("PRAVAAH_WORKER_URL"))
     secret = env("PRAVAAH_CALLBACK_SECRET")
 
-    log(f"[TrendAnalyzer] SATISFY LAB | pair={a.channel_pair} niche='{a.niche}' count={count}")
+    log(f"[TrendAnalyzer] HARMONIC 3D SCULPTURE STUDIO | pair={a.channel_pair} niche='{a.niche}' count={count}")
     queries, tags = derive_search_terms(a.niche)
 
     with ThreadPoolExecutor(max_workers=5) as ex:
@@ -659,8 +659,8 @@ def main():
 
     prev_q = (brain.get("prompt_queues") or {}).get(a.channel_pair, [])
     prev_sr = (brain.get("store_room") or {}).get(a.channel_pair, [])
-    # Only enforce novelty against active/recent Satisfy Lab items (retired legacy psychology items are different genre)
-    satisfy_records = []
+    # Enforce novelty against active Harmonic 3D Sculpture items
+    harmonic_records = []
     seen_rec_keys = set()
     for rec in list(prev_q[-60:]) + list(prev_sr[-60:]):
         if not isinstance(rec, dict):
@@ -668,7 +668,7 @@ def main():
         pm = str(rec.get("production_mode") or "").lower()
         gm = str(rec.get("generation_mode") or "").lower()
         pil = str(rec.get("pillar") or "").lower()
-        if not (pm == "satisfy_sim_60fps" or "satisfy_sim" in gm or pil == "satisfy_physics"):
+        if not (pm == "harmonic_sculpture_60fps" or "harmonic_sculpture" in gm or pil == "harmonic_sculpture"):
             continue
         ct = str(rec.get("concept_title") or rec.get("title") or "").strip()
         pid = str(rec.get("prompt_id") or rec.get("video_id") or "").strip()
@@ -676,18 +676,18 @@ def main():
         if not (ct or pid) or key in seen_rec_keys:
             continue
         seen_rec_keys.add(key)
-        satisfy_records.append({
+        harmonic_records.append({
             "prompt_id": pid,
             "concept_title": ct,
             "yt_title": str(rec.get("yt_title") or "")[:90],
             "archetype": str(rec.get("archetype") or (rec.get("dna") or {}).get("archetype") or (rec.get("dna_intent") or {}).get("archetype") or ""),
             "dna": rec.get("dna") or rec.get("dna_intent") or {},
-            "hook_line": str(rec.get("hook_text") or rec.get("hook_line") or "")[:120],
+            "hook_line": "",
         })
 
     recent_dna_lines = [
-        f"{r['concept_title']} [arch={r['archetype']}] ({sdna.dna_signature(r.get('dna'))})"
-        for r in satisfy_records[-35:]
+        f"{r['concept_title']} [shape={r['archetype']}] ({sdna.dna_signature(r.get('dna'))})"
+        for r in harmonic_records[-35:]
         if r.get("concept_title")
     ]
 
@@ -702,15 +702,16 @@ def main():
     strategy_pair = ((brain.get("strategy_state") or {}).get(a.channel_pair)) or {}
     self_rules = brain.get("self_rules") or []
     active_exps = [e for e in (brain.get("experiments") or []) if isinstance(e, dict) and e.get("status") == "active"]
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d (%A, %B %d)")
 
-    prompt = f"""You are the Executive Producer, Viral Attention Scientist & Procedural Physics Director for Pravaah Pair 1 (@loop.smooth — "SATISFY LAB").
-DATE (UTC): {datetime.now(timezone.utc):%Y-%m-%d}
+    prompt = f"""You are the Executive Art Director, Mathematical Pattern Designer & Viral Attention Scientist for Pravaah Pair 1 (@loop.smooth — "HARMONIC 3D SCULPTURE STUDIO").
+TODAY (UTC): {today_str}
 CHANNEL PAIR: {a.channel_pair}
 NICHE: {a.niche}
 INSTRUCTIONS: {a.instructions}
-GENERATE EXACTLY {count} COMPLETELY UNIQUE, HIGH-VIRAL-POTENTIAL SATISFYING PHYSICS BLUEPRINTS!
+INVENT EXACTLY {count} COMPLETELY UNIQUE, BREATHTAKING 1080p 60 FPS HARMONIC 3D BEAD-CONTOUR SCULPTURE BLUEPRINTS!
 
-OWN-CHANNEL DNA PERFORMANCE LIFT & EXPLORE/EXPLOIT MODE ({ee_mode.upper()}):
+OWN-CHANNEL DNA PERFORMANCE LIFT & WINNING COLOR ANALYTICS ({ee_mode.upper()}):
 {dna_lift_text}
 EXPLORE/EXPLOIT DIRECTIVE: {ee_guidance}
 
@@ -718,88 +719,91 @@ BRAIN'S SELF-LEARNED RULES: {json.dumps(self_rules, ensure_ascii=False)[:1200]}
 ACTIVE EXPERIMENTS: {json.dumps(active_exps, ensure_ascii=False)[:800]}
 CHANNEL STRATEGIC INSIGHTS: {json.dumps(learn, ensure_ascii=False)[:1800]}
 ACTIVE STRATEGY: {json.dumps(strategy_pair, ensure_ascii=False)[:1000]}
-LIVE VIRAL YOUTUBE SHORTS SIGNALS: {json.dumps(yt[:12], ensure_ascii=False)[:2800]}
-LIVE INSTAGRAM REELS SIGNALS: {json.dumps(ig[:10], ensure_ascii=False)[:1600] if ig else "unavailable this run - rely on current viral Reels oddly-satisfying physics trends"}
-SEARCH AUTOCOMPLETE: {json.dumps(auto, ensure_ascii=False)[:800]}
-WEB TRENDS: {json.dumps(web[:12], ensure_ascii=False)[:1400]}
+LIVE VIRAL YOUTUBE SHORTS SIGNALS: {json.dumps(yt[:12], ensure_ascii=False)[:2400]}
+LIVE INSTAGRAM REELS SIGNALS: {json.dumps(ig[:10], ensure_ascii=False)[:1400] if ig else "rely on viral satisfying harmonic bounce Reels trends"}
+SEARCH AUTOCOMPLETE: {json.dumps(auto, ensure_ascii=False)[:700]}
+WEB TRENDS: {json.dumps(web[:10], ensure_ascii=False)[:1200]}
 
-RECENT SATISFY LAB CONCEPTS & DNA SIGNATURES (HARD ZERO-REPETITION BAN — DO NOT REPEAT ANY ARCHETYPE OR NEAR-IDENTICAL COMBO!):
+RECENT HARMONIC SCULPTURE SHAPES & DNA SIGNATURES (HARD ZERO-REPETITION BAN — NEVER REPEAT ANY SHAPE!):
 {json.dumps(recent_dna_lines, ensure_ascii=False)}
 
-OUR PROCEDURAL 720x1280 @ 60 FPS PHYSICS + MUSICAL ASMR ENGINE CAPABILITIES (100% CUSTOMIZABLE — ZERO TEMPLATES!):
-- **Real 2D Rigid-Body Physics (`pymunk`)**: Gravity shifts mid-video, crisp elasticity, smooth substeps, zero tunneling.
-- **Static & Motorized Contraption Toolkit**:
-  * Concentric rotating rings with gaps & optional `breakable: true` shattering rings
-  * Generative peg lattices (`grid`, `hex`, `triangle`, `diamond`, `ring`, `spiral`, `phyllotaxis`, `random`) — EVERY individual peg flashes like a glowing piano key when hit!
-  * Multi-blade spinning pinwheels/paddles (`spinner`), oscillating bridges/seesaws, orbiting bumpers, conveyor ramps (`conveyor`), smooth curved marble chutes (`polyline` with Catmull-Rom smoothing)
-  * Funnels (`funnel`), collector sorting bins (`bins`), timed avalanche gates (`gate` that holds balls back then releases them on cue!), and invisible trigger zones (`sensor`)
-- **Dynamic Emitters & Rules**:
-  * Shapes: `circle`, `square`, `triangle`, `ngon`, `star`, `capsule` in smooth palettes (`palette_cycle`, `gradient_index`, `gradient_time`, `gradient_x`, `hue_cycle`)
-  * Continuous flow, accelerating `rate_ramp`, timed `bursts`, ball `grow` on bounce, ball `duplicate`/split on bounce (with cap), `recolor`, `boost` pinball bumpers, `break_part` shatter, live `count`
-- **Studio Visual Shaders & Camera**:
-  * Rich backgrounds (`aurora`, `stars`, `bokeh`, `grid`, `rings`, `dots`), 9 ball shaders (`gloss`, `neon`, `glass`, `pearl`, `metal`, `matte`, `gem`, `candy`, `bubble`), glowing neon rails, ribbon trails, shockwave ripples, collision sparks, Gaussian bloom, camera modes (`fixed`, `zoom`, `follow_lead`, `follow_centroid`, `follow_lowest`, `keyframes`), minimal crisp opening hook pill + optional live counter, seamless loop end-fade.
-- **100% Synthesized 48 kHz Stereo Musical ASMR Audio (ZERO voiceover, ZERO TTS!)**:
-  * Rich modal materials: `marimba`, `kalimba`, `handpan`, `glass`, `crystal`, `bell`, `wood`, `bamboo`, `steel_drum`, `water_drop`, `bubble`, `jelly`, `pluck`, `velvet`, `synth_bell` + custom partial tables
-  * Musical scales (`pentatonic`, `hirajoshi`, `insen`, `dorian`, `lydian`, `minor_pentatonic`, `blues`, `whole_tone`, `kumoi`) mapped by melody sequence, x-position, ascending cascade, speed, or radius + stereo reverb + optional warm ambient pad.
+OUR PROCEDURAL 1080x1920 @ 60 FPS HARMONIC 3D SCULPTURE ENGINE CAPABILITIES (ZERO TEXT ON SCREEN, ZERO HARDCODING!):
+- **Infinite Procedural Mathematical Contours**: Every video renders 11–17 nested concentric 3D glossy-bead rings of ONE completely unique closed mathematical silhouette:
+  * Custom `(x, y)` Catmull-Rom spline silhouettes (e.g. seasonal/occasion icons like festive bells, snowflakes, lanterns, fireworks lotus, champagne chalices, crescent moons, butterflies, imperial crowns, teardrops, violins, origami birds, shields, seashells, sacred hearts — OR wildly inventive original sculptures!)
+  * Gielis Superformula organic blossoms, star-crystals & biomorphic medallions
+  * Fourier Polar Harmonic fluted shells & baroque mandalas
+  * Parametric XY cardioids, astroids, trefoils & luminous knots
+- **Authentic Pendulum-Wave Gravity Bounce + Lights-Out Neon Finale**:
+  * Layers bounce on harmonic periods creating 3D standing waves, opposing double-helices, butterfly ribbons & spiral twists (`classic_pendulum`, `reverse_pendulum`, `butterfly_v_wave`, `spiral_twist_wave`)
+  * Real directional projected shadows on the 3D pedestal + expanding color-matched impact shockwaves + mirror reflections
+  * Grand finale: every layer locks onto the pedestal in a synchronized melodic arpeggio as the studio spotlight dims and the entire nested sculpture IGNITES in glowing neon bloom with rising starlight embers!
+- **Personalized 3D Studio Backgrounds & Custom Pedestals (Bespoke for EVERY Reel)**:
+  * Backgrounds: `velvet_spotlight`, `cosmic_nebula`, `aurora_silk`, `warm_dusk_vignette`, `midnight_mist`, `obsidian_halo`, `twilight_prism`, `pearl_studio`
+  * 3D Pedestals: `marble_disc`, `obsidian_mirror`, `liquid_ripple_pool`, `gold_rim_plinth`, `faceted_octagon`, `terraced_altar`, `frosted_crystal`
+  * Bead Finishes: `ceramic_gloss`, `metallic_pearl`, `crystal_gem`, `velvet_neon`
+- **Velvety Soothing Sample-Locked Melodic Sound (150–1,200 Hz Golden Sweet Spot — ZERO shrillness, ZERO boxy hollowness!)**:
+  * 8 soothing melodic instruments: `velvet_kalimba`, `rhodes_bell`, `silk_harp`, `warm_celesta`, `rosewood_marimba`, `dream_handpan`, `felt_piano`, `glass_marimba`
+  * 8 lush scales: `major_pentatonic`, `minor_pentatonic`, `lydian_dream`, `major9_ethereal`, `dorian_velvet`, `hirajoshi_warm`, `add9_chime`, `suspended_zen`
+  * Each shape gets a tailored instrument + scale (crowd-favorite soothing instruments may repeat tastefully across different shapes!).
 
-VIRAL 10M-VIEW SATISFACTION RULES (THINK LIKE AN ELITE HUMAN CREATOR!):
-1. **DIFFERENT FROM PAIR 2**: Pair 2 does bouncing dot-sheets on a flat floor. Pair 1 is **2.0 Satisfying Physics Contraptions** — rotating ring escapes, musical Plinko gate avalanches, growing/multiplying marbles, curved xylophone marble runs, gravity-flip cascades, pinwheel sorters, shatter-ring gauntlets, phyllotaxis chime gardens, conveyor loops, etc. NEVER copy Pair 2's flat bouncing-sheet format!
-2. **0.5-SECOND VISUAL HOOK + ESCALATION + BIG PAYOFF**: Every video starts ALREADY IN MOTION (`preroll`), builds unstoppable anticipation (e.g., ball getting bigger, ring about to break, gate filling up to bursting, marble count climbing), and delivers a deeply satisfying climax + clean loop!
-3. **UNIQUE ATTENTION DRIVER PER BLUEPRINT**: First analyze the live viral signals + our DNA lift to extract `attention_drivers`, then design each of the {count} blueprints to test a DIFFERENT high-upside driver and a COMPLETELY DIFFERENT `dna_intent.archetype`, visual style, and sound material!
-4. **CRISP PACKAGING**:
-   - `yt_title`: <=70 chars concrete curiosity/satisfaction title ending `#Shorts` (e.g. `"Wait Until The Gate Opens On 150 Marbles #Shorts"`, `"Every Bounce Makes The Ball Bigger Until It Breaks #Shorts"`). ZERO generic `"Oddly Satisfying Video #1"` filler!
-   - `caption` (Instagram Reels): Line 1 (<75 chars) MUST be a sharp, playful question or challenge tailored to this contraption (e.g., `"Which bin fills up first? Comment 1–7 before the gate drops!"`) — ZERO `#Shorts`!
-   - `hook_text`: <=28 chars ultra-clean on-screen pill shown for first ~3s (e.g. `"WAIT FOR RING #6"`, `"CAN IT ESCAPE?"`, `"WAIT FOR THE DROP"`).
+NON-NEGOTIABLE VIRAL RULES:
+1. **ZERO ON-SCREEN TEXT**: Never request or put any text overlay on the video (`hook_text` MUST be `""`).
+2. **WILDLY ORIGINAL + OCCASION-AWARE SHAPES**: Never repeat any past shape! Use today's date ({today_str}) if a festive/seasonal silhouette feels magical right now, AND invent wildly out-of-the-box mathematical patterns across the batch!
+3. **SMART DATA-DRIVEN COLOR PALETTES**: Choose gorgeous high-contrast multi-stop color schemes informed by BOTH visual harmony AND what palettes score highest views/saves in past analytics! Every reel gets its OWN complementary background + custom 3D pedestal.
+4. **CRISP PACKAGING (METADATA ONLY — NOT ON VIDEO)**:
+   - `yt_title`: <=68 chars hypnotic curiosity title ending `#Shorts` (e.g., `"14 Glowing Lotus Rings, 14 Notes... Wait For The Lights #Shorts"`, `"15 Crystal Snowflakes Bounce Into Pure Light #Shorts"`).
+   - `caption` (Instagram Reels): Line 1 (<75 chars) MUST be an engaging question/curiosity hook tailored to this sculpture & sound (e.g. `"Wait until the studio lights turn off... which color layer is your favorite?"`) — ZERO `#Shorts`!
 
 Return ONLY one valid JSON object matching this exact schema:
 {{
   "channel_pair": "{a.channel_pair}",
   "niche": "{a.niche}",
-  "trend_summary": "3-4 sentences synthesizing live satisfying physics trends + our own DNA performance lift",
+  "trend_summary": "3-4 sentences synthesizing live satisfying harmonic sculpture trends + our own DNA color/sound lift",
   "attention_drivers": [
-    {{"driver": "short name of viral attention mechanism", "evidence": "what signal or channel metric proves it", "how_to_exploit": "concrete physics/audio/hook move"}}
+    {{"driver": "short name of viral attention mechanism", "evidence": "what signal or channel metric proves it", "how_to_exploit": "concrete shape/wave/palette/sound move"}}
   ],
-  "winning_patterns": {{"hooks": [""], "visual_mechanics": [""], "audio_triggers": [""], "optimal_duration_sec": 22}},
+  "winning_patterns": {{"hooks": [""], "visual_mechanics": [""], "audio_triggers": [""], "optimal_duration_sec": 24}},
   "content_prompts": [
     {{
       "prompt_id": "unique-kebab-case-id",
-      "concept_title": "Punchy human title",
-      "yt_title": "<=70 chars concrete curiosity/satisfaction title #Shorts",
-      "caption": "Line-1 sharp question/challenge (<75 chars) for IG Reels (ZERO #Shorts)",
-      "hashtags": ["#oddlysatisfying", "#satisfying", "#physicssimulation", "#asmr", "#marblerun", "#reels"],
-      "production_mode": "satisfy_sim_60fps",
-      "pillar": "satisfy_physics",
-      "duration_sec": 22,
+      "concept_title": "Punchy human concept name",
+      "yt_title": "<=68 chars hypnotic title ending #Shorts",
+      "caption": "Line-1 sharp question/curiosity hook (<75 chars) for IG Reels (ZERO #Shorts)",
+      "hashtags": ["#oddlysatisfying", "#satisfying", "#pendulumwave", "#asmr", "#3danimation", "#reels"],
+      "production_mode": "harmonic_sculpture_60fps",
+      "pillar": "harmonic_sculpture",
+      "duration_sec": 24,
       "fps": 60,
-      "resolution": "720x1280",
-      "hook_text": "<=28 CHARS PILL TEXT",
+      "resolution": "1080x1920",
+      "hook_text": "",
       "scene_brief": {{
-        "mechanism": "Specific plain-English description of the physical contraption, shapes, moving parts, and rules",
-        "hook": "What viewers see in the first 0.5 seconds (starts mid-action)",
-        "escalation": "How tension/satisfaction builds over the middle",
-        "payoff": "The unforgettable satisfying climax",
-        "sound_idea": "Specific modal material(s), musical scale, and how collisions play music",
-        "palette_idea": "Rich background + contrasting ball/rail colors",
-        "ball_look": "gloss|neon|glass|pearl|metal|matte|gem|candy|bubble",
-        "camera_idea": "fixed|zoom|follow_lead|follow_centroid|follow_lowest",
-        "mood": "cozy|hypnotic|energetic|dreamy|crystalline|tactile",
-        "novelty_vs_past": "Why this mechanism & DNA differs completely from recent videos"
+        "shape_concept": "Exact mathematical or iconic silhouette to build via coordinates/superformula/harmonics (and why it forms mesmerizing nested patterns)",
+        "contour_mode": "spline_coords|superformula|polar_harmonic|parametric_xy",
+        "layer_count": 14,
+        "wave_choreography": "classic_pendulum|reverse_pendulum|butterfly_v_wave|spiral_twist_wave",
+        "finale_effect": "How the lights dim and layers ignite in order (inner_to_outer or outer_to_inner)",
+        "palette_idea": "Specific multi-stop bead gradient + why this color scheme maximizes views & contrast",
+        "background_idea": "Personalized studio backdrop style + colors complementing the sculpture",
+        "pedestal_idea": "Personalized 3D base style + surface color/rim complementing the sculpture",
+        "bead_finish": "ceramic_gloss|metallic_pearl|crystal_gem|velvet_neon",
+        "sound_idea": "Specific velvety instrument, musical scale, root note & emotional mood",
+        "novelty_vs_past": "Why this mathematical shape & stage combo is 100% fresh"
       }},
       "dna_intent": {{
-        "archetype": "free_snake_case_contraption_name",
-        "layout": "short_layout_tag",
-        "motion": "rotate|oscillate|conveyor|gate_release|gravity_flip|static",
-        "ball_style": "gloss|neon|glass|pearl|metal|matte|gem|candy|bubble",
-        "sound_material": "marimba|kalimba|handpan|glass|crystal|bell|wood|bamboo|steel_drum|water_drop|bubble|jelly|pluck|velvet|synth_bell",
-        "scale": "pentatonic|hirajoshi|insen|dorian|lydian|minor_pentatonic|blues|whole_tone|kumoi",
+        "archetype": "unique_snake_case_shape_name",
+        "shape_name": "unique_snake_case_shape_name",
+        "contour_mode": "spline_coords|superformula|polar_harmonic|parametric_xy",
+        "layout": "marble_disc|obsidian_mirror|liquid_ripple_pool|gold_rim_plinth|faceted_octagon|terraced_altar|frosted_crystal",
+        "bg_style": "velvet_spotlight|cosmic_nebula|aurora_silk|warm_dusk_vignette|midnight_mist|obsidian_halo|twilight_prism|pearl_studio",
+        "motion": "classic_pendulum|reverse_pendulum|butterfly_v_wave|spiral_twist_wave",
+        "ball_style": "ceramic_gloss|metallic_pearl|crystal_gem|velvet_neon",
+        "sound_material": "velvet_kalimba|rhodes_bell|silk_harp|warm_celesta|rosewood_marimba|dream_handpan|felt_piano|glass_marimba",
+        "scale": "major_pentatonic|minor_pentatonic|lydian_dream|major9_ethereal|dorian_velvet|hirajoshi_warm|add9_chime|suspended_zen",
         "palette_family": "short_palette_name",
-        "tempo": "slow|medium|fast",
-        "density": "single|sparse|medium|dense|flood",
-        "hook_type": "countdown|escape|gate_drop|grow|multiply|sort|melody|shatter",
-        "camera": "fixed|zoom|follow"
+        "finale_order": "inner_to_outer|outer_to_inner"
       }},
-      "driver_tested": "One-sentence attention-driver hypothesis this video tests",
-      "trend_reference": "Live trend signal + own-channel DNA insight that inspired it"
+      "driver_tested": "One-sentence attention-driver hypothesis this sculpture tests",
+      "trend_reference": "Live trend signal + own-channel DNA color/sound insight that inspired it"
     }}
   ]
 }}
@@ -817,21 +821,21 @@ Return ONLY one valid JSON object matching this exact schema:
         })
         sys.exit(1)
 
-    filtered, rejected = _filter_novel_prompts(analysis.get("content_prompts") or [], satisfy_records)
+    filtered, rejected = _filter_novel_prompts(analysis.get("content_prompts") or [], harmonic_records)
     min_needed = min(2, count)
     if len(filtered) < min_needed:
         log(f"[TrendAnalyzer] Only {len(filtered)}/{count} novel blueprint(s) survived DNA firewall (rejected {len(rejected)}). Auto-reprompting once...")
         retry_prompt = (
             prompt
-            + "\n\nCRITICAL REJECTION NOTICE — YOUR PREVIOUS DRAFT RECYCLED RECENT ARCHETYPES/DNA:\n"
+            + "\n\nCRITICAL REJECTION NOTICE — YOUR PREVIOUS DRAFT RECYCLED RECENT SHAPES/DNA:\n"
             + json.dumps(rejected, ensure_ascii=False)
-            + f"\nInvent {count} COMPLETELY NEW satisfying physics contraption archetypes with ZERO overlap with any recent DNA!"
+            + f"\nInvent {count} COMPLETELY NEW mathematical 3D bead-contour sculpture shapes with ZERO overlap with any recent shape!"
         )
         try:
             retry_analysis = call_gemini(retry_prompt, max_retries_per_model=1, timeout=180, use_search=False)
             retry_filtered, retry_rejected = _filter_novel_prompts(
                 retry_analysis.get("content_prompts") or [],
-                satisfy_records + filtered,
+                harmonic_records + filtered,
             )
             log(f"[TrendAnalyzer] Auto-reprompt yielded {len(retry_filtered)} fresh blueprint(s) (rejected {len(retry_rejected)}).")
             filtered = (filtered + retry_filtered)[:count]
@@ -851,12 +855,13 @@ Return ONLY one valid JSON object matching this exact schema:
         })
         sys.exit(1)
 
-    # Stamp guaranteed contract fields
+    # Stamp guaranteed contract fields (1080p60 primary, 0 text on screen!)
     for p in filtered:
-        p["production_mode"] = "satisfy_sim_60fps"
-        p["pillar"] = "satisfy_physics"
+        p["production_mode"] = "harmonic_sculpture_60fps"
+        p["pillar"] = "harmonic_sculpture"
+        p["hook_text"] = ""
         p["fps"] = 60
-        p["resolution"] = "720x1280"
+        p["resolution"] = "1080x1920"
 
     analysis["content_prompts"] = filtered
     analysis.update({
@@ -869,7 +874,7 @@ Return ONLY one valid JSON object matching this exact schema:
     })
     with open(OUT, "w", encoding="utf-8") as fh:
         json.dump(analysis, fh, indent=2, ensure_ascii=False)
-    log(f"[TrendAnalyzer] {len(analysis['content_prompts'])} novel Satisfy Lab blueprint(s) generated (mode={ee_mode}).")
+    log(f"[TrendAnalyzer] {len(analysis['content_prompts'])} novel Harmonic 3D Sculpture blueprint(s) generated (mode={ee_mode}).")
 
     _post_callback(worker, secret, {
         "hand": "trend_analyzer",

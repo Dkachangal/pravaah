@@ -581,11 +581,11 @@ def main():
         if args.channel_pair == "pair2":
             raise RuntimeError("Pair 2 is managed exclusively by its own repository (bouncyVideosforPravaah); refusing to touch pair2.")
 
-        prompt_id = re.sub(r"[^a-zA-Z0-9_-]", "-", str(target_prompt.get("prompt_id") or "satisfy")).strip("-") or "satisfy"
+        prompt_id = re.sub(r"[^a-zA-Z0-9_-]", "-", str(target_prompt.get("prompt_id") or "harmonic")).strip("-") or "harmonic"
         concept_title = str(target_prompt.get("concept_title") or prompt_id)
-        prod_mode = str(target_prompt.get("production_mode") or "satisfy_sim_60fps").strip().lower()
-        use_satisfy_sim = (
-            prod_mode == "satisfy_sim_60fps"
+        prod_mode = str(target_prompt.get("production_mode") or "harmonic_sculpture_60fps").strip().lower()
+        use_harmonic = (
+            prod_mode == "harmonic_sculpture_60fps"
             or isinstance(target_prompt.get("scene_brief"), dict)
             or args.channel_pair == "pair1"
         )
@@ -601,34 +601,44 @@ def main():
         engine = GeminiEngine()
         viral_title, viral_caption = "", ""
         extra_record_fields = {}
+        rendered_resolution = f"{WIDTH}x{HEIGHT}"
 
-        if use_satisfy_sim:
+        if use_harmonic:
             try:
-                from scripts import satisfy_engine as se
+                from scripts import harmonic_engine as he
                 from scripts import satisfy_dna as sdna
             except ModuleNotFoundError:
-                import satisfy_engine as se
+                import harmonic_engine as he
                 import satisfy_dna as sdna
 
-            print(f"[VideoGen] SATISFY LAB 60fps PHYSICS STUDIO | Pair={args.channel_pair} | Prompt='{prompt_id}' ({concept_title})", flush=True)
+            print(f"[VideoGen] HARMONIC 3D SCULPTURE STUDIO (1080p60 / 720p60 fallback, 0 text) | Pair={args.channel_pair} | Prompt='{prompt_id}' ({concept_title})", flush=True)
 
-            # Build own-channel DNA lift context for Gemini Spec Director
+            # Build own-channel DNA lift + past geometric fingerprints to guarantee zero repeated shapes
             pair_sr = (state.get("store_room") or {}).get(args.channel_pair) or []
             pair_ins = (state.get("latest_insights") or {}).get(args.channel_pair) or {}
             yt_compact = ((pair_ins.get("youtube") or {}).get("videos_compact")) or pair_ins.get("top_videos") or []
             ig_media = ((pair_ins.get("instagram") or {}).get("media")) or []
             dna_lift = sdna.compute_dna_lift(pair_sr, yt_compact, ig_media)
-            dna_lift_text = sdna.format_lift_for_prompt(dna_lift, max_chars=1200)
+            dna_lift_text = sdna.format_lift_for_prompt(dna_lift, max_chars=1400)
 
-            spec_out_path = f"satisfy_spec_{prompt_id}.json"
+            past_fps = []
+            for rec in pair_sr[-40:]:
+                if isinstance(rec, dict) and isinstance(rec.get("dna"), dict):
+                    fp = rec["dna"].get("shape_fingerprint")
+                    sn = str(rec["dna"].get("shape_name") or rec["dna"].get("archetype") or rec.get("prompt_id") or "")
+                    if isinstance(fp, list) and fp:
+                        past_fps.append((sn, fp))
+
+            spec_out_path = f"harmonic_spec_{prompt_id}.json"
             qa_sheet_path = f"qa_{prompt_id}.png"
-            prod = se.produce_satisfy_episode(
+            prod = he.produce_harmonic_episode(
                 engine=engine,
                 blueprint=target_prompt,
                 out_mp4_path=final_video_path,
                 wav_path=wav_path,
                 dna_lift_text=dna_lift_text,
                 self_rules=self_rules,
+                past_fingerprints=past_fps,
                 spec_out_path=spec_out_path,
                 qa_sheet_path=qa_sheet_path,
             )
@@ -636,15 +646,16 @@ def main():
             director_notes = prod["director_notes"]
             dna = prod["dna"]
             sim_stats = prod["sim_stats"]
-            arch = str(dna.get("archetype") or "sandbox")
-            duration_sec = round(float(render_meta.get("duration_sec") or target_prompt.get("duration_sec") or 22), 2)
-            gen_mode = f"satisfy_sim_60fps_{arch}"
+            arch = str(dna.get("archetype") or "harmonic_contour")
+            duration_sec = round(float(render_meta.get("duration_sec") or target_prompt.get("duration_sec") or 24), 2)
+            rendered_resolution = str(render_meta.get("resolution") or "1080x1920")
+            gen_mode = f"harmonic_sculpture_60fps_{arch}"
 
             extra_record_fields = {
-                "production_mode": "satisfy_sim_60fps",
-                "pillar": "satisfy_physics",
+                "production_mode": "harmonic_sculpture_60fps",
+                "pillar": "harmonic_sculpture",
                 "archetype": arch,
-                "hook_line": str(target_prompt.get("hook_text") or target_prompt.get("hook_line") or "")[:120],
+                "hook_line": "",
                 "driver_tested": str(target_prompt.get("driver_tested") or "")[:200],
                 "dna": dna,
                 "sim_stats": sim_stats,
@@ -788,7 +799,7 @@ def main():
             "director_notes": director_notes,
             "duration_sec": duration_sec,
             "fps": FPS,
-            "resolution": f"{WIDTH}x{HEIGHT}",
+            "resolution": rendered_resolution,
             "drive_file_id": drive_info["drive_file_id"],
             "drive_file_name": drive_info["drive_file_name"],
             "drive_link": drive_info["web_view_link"],
