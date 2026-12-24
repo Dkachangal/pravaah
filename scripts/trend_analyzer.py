@@ -670,13 +670,15 @@ ALL PAST CONCEPTS (HARD ZERO-REPETITION BAN — DO NOT RECYCLE ANY PHENOMENON, B
 
 WHAT OUR PAIR 1 STUDIO ENGINE CAN PRODUCE (720x1280 @ 60 FPS PHOTOREALISTIC AI CINEMA + 6 LIVE PERCEPTUAL ENGINES):
 - **CinemaFlux 60 FPS Photorealistic AI Cinema (`FLUX.1-schnell` + 60 FPS Ken Burns, Cut-Synced Foley & Seamless Visual Loop)**: Renders **6–10 bespoke photorealistic editorial cinema images** (A24 / Fincher / Kurzgesagt dark-cinema lighting, dramatic portraits, noir scenes, macro eyes, moody rain-lit streets, surreal mystery art) cutting rapidly every 2.4–3.5 seconds with smooth 60 FPS dolly-zooms, impact punches, flash/glitch transitions, cut-synced Foley hits, Frame-0 thumb-stop hook banners, and a seamless end-to-start visual loop!
-- **6 Authentic Interactive 60 FPS Perceptual Mind-Test Modes** (when `pillar` is `interactive_mind_test` — zero fake fades, 100% real neuroscience on phone screens!):
+- **8 Authentic Interactive 60 FPS Perceptual Mind-Test Modes** (when `pillar` is `interactive_mind_test` — zero fake fades, 100% real neuroscience on phone screens!):
   1. `troxler`: Real stationary feathered peripheral orbs that vanish via Troxler's Fading while staring at the center dot.
   2. `afterimage`: Real mathematical chroma-inverted negative portrait that flips to pure B&W so the viewer's own retina paints vivid full color.
   3. `spiral_mae` (**Motion Aftereffect / Waterfall Illusion**): Real 60 FPS rotating spiral for ~12s snapping to a 100% STILL FLUX photo that visibly warps & breathes before their eyes!
   4. `motion_induced_blindness`: 3 stationary bright yellow dots that vanish behind a rotating 60 FPS electric-blue cross grid in 5 seconds!
   5. `blind_spot`: Calibrated left `+` cross / right glowing orb that physically disappears inside the viewer's optic disc!
   6. `stroop_reflex`: Live rapid-fire mismatched color-word cognitive gauntlet ("SAY THE COLOR, NOT THE WORD!") synced to ticks so viewers stumble, replay & comment their score!
+  7. `same_color_proof`: Simultaneous Contrast live proof — two 100% identical gray squares look totally different on dark vs bright backgrounds until a live 60 FPS identical-color bar slides across proving they match (massive comment debates!).
+  8. `peripheral_drift`: Kitaoka Rotating Snakes asymmetric luminance rings (100% frozen still image!) that appear to swirl vividly until the viewer locks onto the center dot!
 - **Studio Neural Voiceover (`edge-tts`) + Word-Synced Bold Hormozi Kinetic Captions**: High-retention pacing (`+6%` to `+7%`) with exact millisecond word sync using voices: `andrew`, `brian`, `christopher`, `steffan`, `ava`, `emma`, `ryan`, `william`.
 - **48 kHz Stereo Cinema Sound Design**: Atmospheric dark-ambient score (`dark_cinematic`, `hypnotic_pulse`, `tension_thriller`, `warm_reflective`, `neon_mystery`, `focus_tick`) + beat- & cut-synced Foley SFX (`sub_drop`, `whoosh`, `heartbeat`, `riser`, `tick`, `chime`, `boom`).
 

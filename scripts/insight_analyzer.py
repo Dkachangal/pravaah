@@ -1447,7 +1447,7 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
 
     pair_rules = (
         """PAIR 1 SPECIFIC CONSTRAINTS (@loop.smooth — THE HUMAN MIND LAB — CINEMAFLUX 60fps):
-- Pair 1 runs on the **CinemaFlux 60 FPS Photorealistic AI Cinema + 6-Mode Perceptual Studio** (`cinema_flux_60fps`): 6-10 bespoke moody FLUX.1-schnell cinema shots per Short, cut-synced 48kHz Foley, Frame-0 IG cover hooks, seamless visual loops, AND 6 authentic zero-fake-fade 60fps interactive mind tests (`troxler`, `afterimage`, `spiral_mae`, `motion_induced_blindness`, `blind_spot`, `stroop_reflex`). Pair 1 can autonomously test BOTH razor-tight 18-24s interactive tests/psychology Shorts AND 28-38s curiosity-cliffhanger true-story micro-docs — judge purely by live `cinema_flux_60fps` views, velocity, AVP, saves, and comments!
+- Pair 1 runs on the **CinemaFlux 60 FPS Photorealistic AI Cinema + 8-Mode Perceptual Studio** (`cinema_flux_60fps`): 6-10 bespoke moody FLUX.1-schnell cinema shots per Short, cut-synced 48kHz Foley, Frame-0 IG cover hooks, seamless visual loops, AND 8 authentic zero-fake-fade 60fps interactive mind tests (`troxler`, `afterimage`, `spiral_mae`, `motion_induced_blindness`, `blind_spot`, `stroop_reflex`, `same_color_proof`, `peripheral_drift`). Pair 1 can autonomously test BOTH razor-tight 18-24s interactive tests/psychology Shorts AND 28-38s curiosity-cliffhanger true-story micro-docs — judge purely by live `cinema_flux_60fps` views, velocity, AVP, saves, and comments!
 - STRICT 3-ERA ISOLATION (check `pair1_era_split` and each item's `era`):
   1. `era="cinema_flux_60fps"`: THE ONLY ACTIVE PRODUCTION ENGINE. Learn optimal duration, format (interactive test vs curiosity story vs dark psychology), retention, and hook performance ONLY from `cinema_flux_60fps` uploads!
   2. `era="post_pivot_2d"`: RETIRED 2D editorial vector Mind Lab. NEVER recommend 2D editorial vector animations or `cinema_mind_60fps`!
@@ -1494,8 +1494,8 @@ Return ONLY valid JSON matching this exact schema:
   "executive_diagnosis": "3-4 blunt, high-signal sentences citing exact numbers explaining what is growing, what is stalling, and the #1 viral lever right now",
   "cross_platform_gap": "Specific comparison using exact numbers between YouTube and Instagram",
   "timing_conclusions": "Exact IST posting window analysis: which IST windows got highest views/engagement vs lowest, and whether to shift or test new windows",
-  "recommended_publish_slots_ist": ["HH:MM strings derived strictly from the IST timing performance data above (empty [] if insufficient data)"],
-  "recommended_daily_posts": 2,
+  "recommended_publish_slots_ist": ["HH:MM strings derived strictly from the IST timing performance data above (2-4 peak IST windows when multiple windows perform well; empty [] if insufficient data)"],
+  "recommended_daily_posts": 3,
   "per_video_autopsies": [
     {{
       "title_or_id": "Exact video title or ID",

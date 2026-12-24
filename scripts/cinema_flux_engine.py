@@ -176,12 +176,14 @@ STRICT CINEMA ART-DIRECTION RULES (WHAT MAKES PEOPLE STOP SCROLLING IN 0.2 SECON
    - `"motion_induced_blindness"`: Viewer stares at a center green dot while 3 stationary bright yellow dots vanish behind a rotating blue cross grid (genuine MIB!).
    - `"blind_spot"`: Viewer closes one eye, stares at a calibrated left `+` cross, and makes the right glowing orb physically vanish inside their optic disc!
    - `"stroop_reflex"`: Live 60 FPS rapid-fire color-word cognitive interference gauntlet ("SAY THE COLOR, NOT THE WORD!") synced to tick SFX so viewers stumble, replay & comment their score!
+   - `"same_color_proof"`: Simultaneous Contrast / Checker-Shadow live proof — two 100% identical gray tiles look totally different on contrasting dark/bright halves until a live 60 FPS identical-gray bridge slides across proving they match!
+   - `"peripheral_drift"`: Authentic Kitaoka Rotating Snakes asymmetric luminance rings (100% mathematically frozen frame!) that appear to swirl vividly until the viewer locks onto the center dot!
 
 Return ONLY valid JSON:
 {{
   "director_notes": "2 crisp sentences summarizing the visual world and pacing",
   "hook_banner": "2-4 WORD UPPERCASE HOOK",
-  "optical_mode": "none|troxler|afterimage|spiral_mae|motion_induced_blindness|blind_spot|stroop_reflex",
+  "optical_mode": "none|troxler|afterimage|spiral_mae|motion_induced_blindness|blind_spot|stroop_reflex|same_color_proof|peripheral_drift",
   "accent": "#38bdf8",
   "hot_color": "#f43f5e",
   "particle_tint": "#f59e0b",
@@ -243,7 +245,10 @@ Return ONLY valid JSON:
                 target_end = ((i + 1) / float(m)) * dur
             cleaned[i]["end_sec"] = round(max(min_end, min(max_end, target_end)), 3)
 
-    valid_modes = ("none", "troxler", "afterimage", "spiral_mae", "motion_induced_blindness", "blind_spot", "stroop_reflex")
+    valid_modes = (
+        "none", "troxler", "afterimage", "spiral_mae", "motion_induced_blindness",
+        "blind_spot", "stroop_reflex", "same_color_proof", "peripheral_drift",
+    )
     opt_mode = str(plan.get("optical_mode") or "none").strip().lower()
     if opt_mode not in valid_modes:
         opt_mode = "none"
@@ -258,6 +263,10 @@ Return ONLY valid JSON:
             opt_mode = "blind_spot"
         elif any(k in full_script_blob for k in ("stroop", "say the color, not the word", "color not the word")):
             opt_mode = "stroop_reflex"
+        elif any(k in full_script_blob for k in ("same color", "checker shadow", "simultaneous contrast", "identical gray", "identical shade")):
+            opt_mode = "same_color_proof"
+        elif any(k in full_script_blob for k in ("rotating snakes", "peripheral drift", "not actually moving", "completely still image")):
+            opt_mode = "peripheral_drift"
         elif any(k in full_script_blob for k in ("afterimage", "negative photo", "inverted photo")):
             opt_mode = "afterimage"
 
@@ -901,6 +910,181 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
     ctx.restore();
   }}
 
+  function drawSameColorProof(t, splitT) {{
+    // 100% AUTHENTIC Simultaneous Luminance Contrast Proof: two pixel-identical #7a7a7a squares + animated solid #7a7a7a bridge!
+    const cx = W * 0.5;
+    const fx = 46, fy = 236, fw = 628, fh = 496;
+    const midY = fy + fh * 0.5;
+    const sqSize = 118;
+    const ay = fy + fh * 0.25;
+    const by = fy + fh * 0.75;
+    const GRAY = "#7a7a7a";
+
+    ctx.save();
+    ctx.fillStyle = "#05070e";
+    ctx.fillRect(0, 0, W, H);
+
+    // Clipped split contrast stage (dark obsidian top vs bright luminous bottom)
+    ctx.save();
+    roundRect(fx, fy, fw, fh, 28);
+    ctx.clip();
+    ctx.fillStyle = "#090d1a";
+    ctx.fillRect(fx, fy, fw, fh * 0.5);
+    ctx.fillStyle = "#eef2f7";
+    ctx.fillRect(fx, midY, fw, fh * 0.5);
+
+    // Subtle crisp horizon divider
+    ctx.fillStyle = "rgba(15,23,42,0.18)";
+    ctx.fillRect(fx, midY - 1, fw, 2);
+
+    // Labels A (top) and B (bottom)
+    ctx.font = "900 34px 'Noto Sans','DejaVu Sans',sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(248,250,252,0.72)";
+    ctx.fillText("A", cx - 125, ay);
+    ctx.fillStyle = "rgba(15,23,42,0.72)";
+    ctx.fillText("B", cx - 125, by);
+
+    // Two EXACT #7a7a7a squares (zero shadow, zero gradient!)
+    ctx.fillStyle = GRAY;
+    roundRect(cx - sqSize * 0.5, ay - sqSize * 0.5, sqSize, sqSize, 12);
+    ctx.fill();
+    roundRect(cx - sqSize * 0.5, by - sqSize * 0.5, sqSize, sqSize, 12);
+    ctx.fill();
+
+    // At splitT, slide a continuous solid #7a7a7a bridge bar linking A directly into B (ZERO color shift!)
+    if (t >= splitT) {{
+      const u = easeOutCubic(clamp01((t - splitT) / 1.35));
+      const bridgeW = 74;
+      const topY = ay + sqSize * 0.5 - 6;
+      const fullH = (by - sqSize * 0.5 + 6) - topY;
+      ctx.fillStyle = GRAY;
+      ctx.fillRect(cx - bridgeW * 0.5, topY, bridgeW, fullH * u);
+    }}
+    ctx.restore();
+
+    // Outer frame border
+    ctx.strokeStyle = t >= splitT ? "rgba(52,211,153,0.72)" : "rgba(148,163,184,0.34)";
+    ctx.lineWidth = 3;
+    roundRect(fx, fy, fw, fh, 28);
+    ctx.stroke();
+
+    // Header prompt -> reveal banner
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "800 20px 'Noto Sans','DejaVu Sans',sans-serif";
+    if (t < splitT) {{
+      ctx.fillStyle = "rgba(248,250,252,0.95)";
+      ctx.fillText("WHICH SQUARE IS DARKER — A OR B?", cx, 212);
+      const prog = clamp01(t / Math.max(1, splitT));
+      ctx.fillStyle = "rgba(255,255,255,0.14)";
+      roundRect(140, 744, 440, 7, 4); ctx.fill();
+      ctx.fillStyle = "#38bdf8";
+      roundRect(140, 744, 440 * prog, 7, 4); ctx.fill();
+    }} else {{
+      ctx.fillStyle = "#34d399";
+      ctx.fillText("100% IDENTICAL PIXEL COLOR (#7A7A7A)!", cx, 212);
+    }}
+    ctx.restore();
+  }}
+
+  function drawPeripheralDrift(t, splitT) {{
+    // 100% AUTHENTIC Kitaoka Rotating Snakes Peripheral Drift Illusion: 100% FROZEN asymmetric luminance rings!
+    const cx = W * 0.5;
+    ctx.save();
+    ctx.fillStyle = "#090d1a";
+    ctx.fillRect(0, 0, W, H);
+
+    // 4 stationary concentric Rotating-Snakes medallions arranged in a clean 2x2 grid (y=246..738)
+    const centers = [
+      {{ x: 210, y: 364, spin: 1 }},
+      {{ x: 510, y: 364, spin: -1 }},
+      {{ x: 210, y: 620, spin: -1 }},
+      {{ x: 510, y: 620, spin: 1 }}
+    ];
+    const bands = [
+      {{ rOut: 112, rIn: 82, segs: 18, dir: 1 }},
+      {{ rOut: 79,  rIn: 52, segs: 14, dir: -1 }},
+      {{ rOut: 49,  rIn: 27, segs: 10, dir: 1 }},
+      {{ rOut: 24,  rIn: 9,  segs: 8,  dir: -1 }}
+    ];
+    // Asymmetric luminance sequence: Black -> Deep Blue -> Crisp White -> Bright Yellow
+    const steps = [
+      {{ col: "#050505", w: 0.27 }},
+      {{ col: "#2563eb", w: 0.23 }},
+      {{ col: "#f8fafc", w: 0.27 }},
+      {{ col: "#facc15", w: 0.23 }}
+    ];
+
+    for (const c of centers) {{
+      // Neutral slate disc backdrop
+      ctx.fillStyle = "#1e293b";
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 117, 0, Math.PI * 2);
+      ctx.fill();
+
+      for (const b of bands) {{
+        const dir = b.dir * c.spin;
+        const unit = (Math.PI * 2) / b.segs;
+        for (let s = 0; s < b.segs; s++) {{
+          const a0 = s * unit;
+          let cur = 0;
+          for (const st of steps) {{
+            const f0 = dir > 0 ? cur : (1 - cur - st.w);
+            const f1 = dir > 0 ? (cur + st.w) : (1 - cur);
+            const sa = a0 + f0 * unit;
+            const ea = a0 + f1 * unit;
+            ctx.beginPath();
+            ctx.arc(c.x, c.y, b.rOut, sa, ea);
+            ctx.arc(c.x, c.y, b.rIn, ea, sa, true);
+            ctx.closePath();
+            ctx.fillStyle = st.col;
+            ctx.fill();
+            cur += st.w;
+          }}
+        }}
+        // Crisp dark ring separator
+        ctx.strokeStyle = "#090d1a";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, b.rIn, 0, Math.PI * 2);
+        ctx.stroke();
+      }}
+      // Center hub dot
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 8, 0, Math.PI * 2);
+      ctx.fill();
+    }}
+
+    // Reveal phase: crisp crimson fixation anchor in the exact center — locking eyes freezes the illusory spin!
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "800 19px 'Noto Sans','DejaVu Sans',sans-serif";
+    if (t < splitT) {{
+      ctx.fillStyle = "rgba(248,250,252,0.95)";
+      ctx.fillText("THIS IMAGE IS 100% STILL — DO THEY SPIN?", cx, 212);
+    }} else {{
+      const a = easeOutCubic(clamp01((t - splitT) / 0.35));
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.fillStyle = "#090d1a";
+      ctx.beginPath(); ctx.arc(cx, 492, 26, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#f43f5e";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.arc(cx, 492, 22, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "#f43f5e";
+      ctx.shadowColor = "rgba(244,63,94,0.85)";
+      ctx.shadowBlur = 16;
+      ctx.beginPath(); ctx.arc(cx, 492, 9.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = "#f43f5e";
+      ctx.fillText("LOCK EYES ON THE RED DOT — IT FREEZES!", cx, 212);
+    }}
+    ctx.restore();
+  }}
+
   function renderAt(t) {{
     const dur = Number(DATA.duration_sec || 22);
     const shots = DATA.shots || [];
@@ -910,12 +1094,16 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
 
     // Special authentic 60 FPS perceptual modes when requested by interactive_mind_test
     const mode = DATA.optical_mode || "none";
-    const splitMap = {{ troxler: 0.74, afterimage: 0.58, spiral_mae: 0.64, motion_induced_blindness: 0.72, blind_spot: 0.72, stroop_reflex: 0.74 }};
+    const splitMap = {{ troxler: 0.74, afterimage: 0.58, spiral_mae: 0.64, motion_induced_blindness: 0.72, blind_spot: 0.72, stroop_reflex: 0.74, same_color_proof: 0.60, peripheral_drift: 0.62 }};
     const splitT = dur * (splitMap[mode] || 0.72);
 
     if (mode === "troxler" && t < splitT) {{
       drawShotImage(IMGS[0], "zoom_in", t / Math.max(1, dur), t, 0.22, 1.0);
       drawTroxlerOverlay(t, dur);
+    }} else if (mode === "same_color_proof") {{
+      drawSameColorProof(t, splitT);
+    }} else if (mode === "peripheral_drift") {{
+      drawPeripheralDrift(t, splitT);
     }} else if (mode === "spiral_mae") {{
       if (t < splitT) {{
         drawSpiralMaeOverlay(t, splitT);
@@ -1011,7 +1199,7 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
       }}
 
       // Smooth flash dissolve right when an interactive fixation mode hands off to the FLUX reveal
-      if (mode !== "none" && mode !== "afterimage" && mode !== "spiral_mae") {{
+      if (mode !== "none" && mode !== "afterimage" && mode !== "spiral_mae" && mode !== "same_color_proof" && mode !== "peripheral_drift") {{
         const revealDt = t - splitT;
         if (revealDt >= 0 && revealDt < 0.24) {{
           const fa = (1 - easeOutCubic(revealDt / 0.24)) * 0.30;
@@ -1031,8 +1219,8 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
       }}
     }}
 
-    drawScrimAndVignette();
-    if (mode === "none" || t >= splitT) drawParticles(t);
+    if (mode !== "same_color_proof" && mode !== "peripheral_drift") drawScrimAndVignette();
+    if (mode === "none" || (t >= splitT && mode !== "spiral_mae" && mode !== "afterimage" && mode !== "same_color_proof" && mode !== "peripheral_drift")) drawParticles(t);
     drawTopChrome(t, dur);
     drawFinaleDebateCard(t, dur);
     drawKineticCaptions(t);
@@ -1260,6 +1448,12 @@ def produce_flux_episode(
         images_uris = [neg_uri, bw_uri]
         for s in shots:
             s["img_idx"] = 0
+    elif opt_mode in ("same_color_proof", "peripheral_drift"):
+        # Full-canvas scientific optical modes render their own crisp 60 FPS geometry + live reveal; 1 FLUX hero saves free neurons
+        hero_img = request_flux_image(worker_url, callback_secret, shots[0]["flux_prompt"], steps=4)
+        images_uris = [_img_to_data_uri(hero_img, quality=88)]
+        for s in shots:
+            s["img_idx"] = 0
     else:
         # Generate all storyboard shots in parallel via Cloudflare Workers AI (free FLUX.1-schnell!)
         img_results: dict[int, Image.Image] = {}
@@ -1299,6 +1493,8 @@ def produce_flux_episode(
             "motion_induced_blindness": 0.72,
             "blind_spot": 0.72,
             "stroop_reflex": 0.74,
+            "same_color_proof": 0.60,
+            "peripheral_drift": 0.62,
         }
         if opt_mode in split_ratios:
             split_t = round(dur * split_ratios[opt_mode], 3)
@@ -1309,7 +1505,7 @@ def produce_flux_episode(
                 for ri in range(7):
                     cut_hits.append({"time_sec": round(start_d + ri * step_s, 3), "transition": "glitch", "camera": ""})
             cut_hits.append({"time_sec": split_t, "transition": "flash", "camera": "impact_punch"})
-            if opt_mode not in ("afterimage", "spiral_mae"):
+            if opt_mode not in ("afterimage", "spiral_mae", "same_color_proof", "peripheral_drift"):
                 for s in shots[1:]:
                     if float(s.get("start_sec", 0.0)) > split_t + 0.35:
                         cut_hits.append({"time_sec": s["start_sec"], "transition": s.get("transition", "dissolve"), "camera": s.get("camera", "")})
