@@ -373,7 +373,7 @@ def valid(d):
         isinstance(p, dict)
         and p.get("concept_title")
         and (
-            (isinstance(p.get("scene_brief"), dict) and bool(p["scene_brief"].get("mechanism")))
+            (isinstance(p.get("scene_brief"), dict) and bool(p["scene_brief"].get("shape_concept") or p["scene_brief"].get("mechanism")))
             or (isinstance(p.get("script_beats"), list) and len(p["script_beats"]) >= 2)
             or p.get("visual_direction")
             or p.get("visual_spec")
