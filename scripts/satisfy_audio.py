@@ -349,22 +349,23 @@ def synthesize_satisfy_audio(
     n_samples = max(SAMPLE_RATE, int(round(duration * SAMPLE_RATE)))
     st = np.zeros((n_samples, 2), dtype=np.float64)
 
-    # Cap extreme micro-storms gracefully: keep strongest events per 12ms bin per track
-    events_sorted = sorted(sound_events, key=lambda e: float(e.get("t", 0.0)))
-    filtered_events: list[dict[str, Any]] = []
-    last_bin: dict[tuple[str, int], int] = {}
-    for ev in events_sorted:
-        t_ev = float(ev.get("t", -1.0))
-        if t_ev < 0.0 or t_ev >= duration - 0.02:
+    # Velocity-prioritized clarity gate: during dense avalanches (e.g. 150+ marbles settling in bins),
+    # suppress low-speed floor rattle and keep the 2 cleanest, highest-impact musical strikes per 18ms bin!
+    valid_events = [ev for ev in sound_events if 0.0 <= float(ev.get("t", -1.0)) < duration - 0.02]
+    density_eps = len(valid_events) / max(1.0, duration)
+    vel_floor = 0.25 if density_eps > 45.0 else (0.18 if density_eps > 20.0 else 0.12)
+    bins: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for ev in valid_events:
+        if float(ev.get("vel", 0.5)) < vel_floor:
             continue
         tid = str(ev.get("track", default_track["id"]))
-        b_idx = int(t_ev / 0.014)
-        key = (tid, b_idx)
-        cnt = last_bin.get(key, 0)
-        if cnt >= 2:
-            continue
-        last_bin[key] = cnt + 1
-        filtered_events.append(ev)
+        b_idx = int(float(ev["t"]) / 0.018)
+        bins.setdefault((tid, b_idx), []).append(ev)
+    filtered_events: list[dict[str, Any]] = []
+    for bucket in bins.values():
+        bucket.sort(key=lambda e: -float(e.get("vel", 0.5)))
+        filtered_events.extend(bucket[:2])
+    filtered_events.sort(key=lambda e: float(e["t"]))
 
     # Pre-resolve materials per track
     mat_cache: dict[str, dict[str, Any]] = {}

@@ -639,6 +639,7 @@ def simulate_satisfy(spec: dict[str, Any]) -> dict[str, Any]:
             shape_to_prim_idx[sh] = pi_s
     sim_t_box = [0.0]
     total_collisions = [0]
+    impact_pulse = [0.0]
 
     def _fire_collision(arbiter: pymunk.Arbiter, _space: pymunk.Space, _data: dict, is_sensor_enter: bool = False) -> bool:
         nonlocal counter_val
@@ -865,6 +866,7 @@ def simulate_satisfy(spec: dict[str, Any]) -> dict[str, Any]:
                             sh.sensor = want_open
                         if want_open:
                             pr["flash"] = 1.0
+                            impact_pulse[0] = max(impact_pulse[0], 0.85)
                 if pr["motion"] and str(pr["motion"].get("type", "")).lower() != "conveyor":
                     nx, ny, nang = _eval_motion(pr["motion"], t_sub, pr["origin"], pr["base_ang"])
                     b = pr["body"]
@@ -879,6 +881,7 @@ def simulate_satisfy(spec: dict[str, Any]) -> dict[str, Any]:
                 for pr in pending_breaks:
                     if pr["alive"]:
                         pr["alive"] = False
+                        impact_pulse[0] = 1.0
                         for sh in pr["shapes"]:
                             try:
                                 space.remove(sh)
@@ -887,10 +890,10 @@ def simulate_satisfy(spec: dict[str, Any]) -> dict[str, Any]:
                             shape_to_part.pop(sh, None)
                         # Shatter sparks along part!
                         bx, by = float(pr["body"].position.x), float(pr["body"].position.y)
-                        for _ in range(18):
+                        for _ in range(22):
                             ang = rng.uniform(0, 2.0 * math.pi)
-                            sp = rng.uniform(120.0, 420.0)
-                            sparks.append({"x": bx, "y": by, "vx": math.cos(ang) * sp, "vy": math.sin(ang) * sp, "color": pr["color"], "age": 0.0, "life": rng.uniform(0.35, 0.7), "r": rng.uniform(3.0, 5.5)})
+                            sp = rng.uniform(140.0, 440.0)
+                            sparks.append({"x": bx, "y": by, "vx": math.cos(ang) * sp, "vy": math.sin(ang) * sp, "color": pr["color"], "age": 0.0, "life": rng.uniform(0.35, 0.72), "r": rng.uniform(3.0, 5.5)})
                 pending_breaks.clear()
             if pending_removes:
                 for br in pending_removes:
@@ -935,7 +938,9 @@ def simulate_satisfy(spec: dict[str, Any]) -> dict[str, Any]:
         for br in to_cull:
             _remove_body(br)
 
-        # 5. Decay flashes, advance ripples & sparks
+        # 5. Decay flashes, impact pulse, advance ripples & sparks
+        if impact_pulse[0] > 0.0:
+            impact_pulse[0] = max(0.0, impact_pulse[0] - dt_frame * 3.8)
         for pr in part_records:
             if pr["flash"] > 0.0:
                 pr["flash"] = max(0.0, pr["flash"] - dt_frame * 3.8)
@@ -1011,6 +1016,7 @@ def simulate_satisfy(spec: dict[str, Any]) -> dict[str, Any]:
                 "bodies": b_snaps,
                 "parts": p_snaps,
                 "sub_flashes": dict(shape_flash) if shape_flash else {},
+                "impact_pulse": round(impact_pulse[0], 3),
                 "ripples": [(rp["x"], rp["y"], rp["r"] + (rp["max_r"] - rp["r"]) * (rp["age"] / rp["life"]), 1.0 - rp["age"] / rp["life"], rp["color"]) for rp in ripples],
                 "sparks": [(sk["x"], sk["y"], sk["r"] * (1.0 - sk["age"] / sk["life"]), 1.0 - sk["age"] / sk["life"], sk["color"]) for sk in sparks],
                 "counter": counter_val if (s["overlay"]["counter"] and s["overlay"]["counter"]["source"] == "count") else (total_spawned if (s["overlay"]["counter"] and s["overlay"]["counter"]["source"] == "spawned") else n_cur),
@@ -1302,23 +1308,49 @@ def _compute_camera_track(spec: dict[str, Any], frames: list[dict[str, Any]]) ->
 def _draw_overlay_pill(canvas: np.ndarray, text: str, cy: int, alpha: float, accent_rgb: tuple[int, int, int]) -> None:
     if not text or alpha <= 0.02:
         return
+    # Strip unsupported unicode/emoji glyphs for OpenCV Hershey font cleanly
+    clean_txt = "".join(ch for ch in str(text) if 32 <= ord(ch) <= 126).strip()
+    if not clean_txt:
+        return
     font = cv2.FONT_HERSHEY_DUPLEX
-    scale = 0.78
+    scale = 0.76
     thick = 2
-    (tw, th), _ = cv2.getTextSize(text, font, scale, thick)
-    if tw > WIDTH - 96:
-        scale *= (WIDTH - 96) / float(tw)
-        (tw, th), _ = cv2.getTextSize(text, font, scale, thick)
-    px, py = 22, 13
-    x0 = max(24, (WIDTH - tw) // 2 - px)
-    x1 = min(WIDTH - 24, (WIDTH + tw) // 2 + px)
+    (tw, th), _ = cv2.getTextSize(clean_txt, font, scale, thick)
+    if tw > WIDTH - 108:
+        scale *= (WIDTH - 108) / float(tw)
+        (tw, th), _ = cv2.getTextSize(clean_txt, font, scale, thick)
+    px, py = 26, 14
+    x0 = max(28, (WIDTH - tw) // 2 - px)
+    x1 = min(WIDTH - 28, (WIDTH + tw) // 2 + px)
     y0 = max(24, cy - th // 2 - py)
     y1 = min(HEIGHT - 24, cy + th // 2 + py)
+    rad = max(10, (y1 - y0) // 2)
 
     ov = canvas.copy()
-    cv2.rectangle(ov, (x0, y0), (x1, y1), (10, 14, 28), -1, cv2.LINE_AA)
-    cv2.rectangle(ov, (x0, y0), (x1, y1), accent_rgb, 2, cv2.LINE_AA)
-    cv2.putText(ov, text, ((WIDTH - tw) // 2, cy + th // 2 - 2), font, scale, (248, 250, 252), thick, cv2.LINE_AA)
+    # Soft drop shadow + rounded stadium fill
+    def _stadium(img_dst, sx0, sy0, sx1, sy1, rr, color, border=-1):
+        rr = min(rr, max(2, (sx1 - sx0) // 2), max(2, (sy1 - sy0) // 2))
+        if border < 0:
+            cv2.rectangle(img_dst, (sx0 + rr, sy0), (sx1 - rr, sy1), color, -1, cv2.LINE_AA)
+            cv2.rectangle(img_dst, (sx0, sy0 + rr), (sx1, sy1 - rr), color, -1, cv2.LINE_AA)
+            cv2.circle(img_dst, (sx0 + rr, sy0 + rr), rr, color, -1, cv2.LINE_AA)
+            cv2.circle(img_dst, (sx1 - rr, sy0 + rr), rr, color, -1, cv2.LINE_AA)
+            cv2.circle(img_dst, (sx0 + rr, sy1 - rr), rr, color, -1, cv2.LINE_AA)
+            cv2.circle(img_dst, (sx1 - rr, sy1 - rr), rr, color, -1, cv2.LINE_AA)
+        else:
+            cv2.line(img_dst, (sx0 + rr, sy0), (sx1 - rr, sy0), color, border, cv2.LINE_AA)
+            cv2.line(img_dst, (sx0 + rr, sy1), (sx1 - rr, sy1), color, border, cv2.LINE_AA)
+            cv2.line(img_dst, (sx0, sy0 + rr), (sx0, sy1 - rr), color, border, cv2.LINE_AA)
+            cv2.line(img_dst, (sx1, sy0 + rr), (sx1, sy1 - rr), color, border, cv2.LINE_AA)
+            cv2.ellipse(img_dst, (sx0 + rr, sy0 + rr), (rr, rr), 0, 180, 270, color, border, cv2.LINE_AA)
+            cv2.ellipse(img_dst, (sx1 - rr, sy0 + rr), (rr, rr), 0, 270, 360, color, border, cv2.LINE_AA)
+            cv2.ellipse(img_dst, (sx0 + rr, sy1 - rr), (rr, rr), 0, 90, 180, color, border, cv2.LINE_AA)
+            cv2.ellipse(img_dst, (sx1 - rr, sy1 - rr), (rr, rr), 0, 0, 90, color, border, cv2.LINE_AA)
+
+    _stadium(ov, x0 + 2, y0 + 5, x1 + 2, y1 + 5, rad, (3, 5, 12), -1)
+    _stadium(ov, x0, y0, x1, y1, rad, (12, 17, 34), -1)
+    _stadium(ov, x0, y0, x1, y1, rad, accent_rgb, 2)
+    cv2.putText(ov, clean_txt, ((WIDTH - tw) // 2, cy + th // 2 - 2), font, scale, (248, 250, 252), thick, cv2.LINE_AA)
     cv2.addWeighted(ov, clamp(alpha, 0.0, 0.92), canvas, 1.0 - clamp(alpha, 0.0, 0.92), 0.0, canvas)
 
 
@@ -1332,6 +1364,12 @@ def _render_single_frame(
 ) -> np.ndarray:
     canvas = bg.copy()
     cam_x, cam_y, zoom = cam
+    ip = float(fr.get("impact_pulse") or 0.0)
+    if ip > 0.02:
+        t_sh = float(fr.get("t") or 0.0)
+        amp = 5.5 * (ip * ip)
+        cam_x += math.sin(t_sh * 78.0) * amp
+        cam_y += math.cos(t_sh * 92.0) * amp
     s_style = spec["style"]
     b_style = s_style["ball"]["style"]
     b_spec = float(s_style["ball"]["specular"])
