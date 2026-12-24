@@ -239,6 +239,13 @@ def _is_weak_caption(text, concept_title):
     return not has_hook
 
 
+def _is_weak_yt_title(title):
+    t = str(title or "").strip()
+    if not t or len(t) < 12:
+        return True
+    return bool(re.search(r"\b(the\s+secret\s+mind\s+trick|this\s+psychological\s+trick|mind\s+trick\s+that|hypnotic\s+visual\s+loop)\b", t, flags=re.I))
+
+
 def _synthesize_native_packaging(concept, base_caption, prompt_rec, hashtags, channel_pair):
     """Generates bespoke YT Shorts curiosity title/desc + IG Reels comment-hook caption via strict 4-model GeminiEngine."""
     if GeminiEngine is None or not (env_clean("GEMINI_API_KEYS") or env_clean("GEMINI_API_KEY")):
@@ -251,7 +258,7 @@ def _synthesize_native_packaging(concept, base_caption, prompt_rec, hashtags, ch
         debate_q = str(prompt_rec.get("debate_question") or "")
         pillar = str(prompt_rec.get("pillar") or "human psychology & mind")
         prompt = f"""You are an elite viral short-form packaging strategist for {channel_pair} (@loop.smooth — The Human Mind Lab).
-Craft platform-native, high-engagement metadata for this exact 60fps editorial motion-graphics episode:
+Craft platform-native, high-engagement metadata for this exact 60fps CinemaFlux episode:
 - CONCEPT TITLE: {concept}
 - PILLAR / ANGLE: {pillar}
 - OPENING HOOK: {hook_line or "(none)"}
@@ -261,9 +268,9 @@ Craft platform-native, high-engagement metadata for this exact 60fps editorial m
 - HASHTAGS: {" ".join(hashtags[:10])}
 
 STRICT RULES:
-1. BANNED CLICHES: NEVER write "Send this to someone who needs a brain reset" or generic filler!
+1. BANNED CLICHES: NEVER write "Send this to someone who needs a brain reset" OR generic flatline titles like "The Secret Mind Trick..."!
 2. YouTube Shorts (`yt_title`, `yt_description`):
-   - `yt_title`: <= 82 chars, punchy personal curiosity hook faithful to this exact episode, ending with `#Shorts`.
+   - `yt_title`: <= 78 chars, concrete action/curiosity hook faithful to this exact episode (e.g. "Why Prices Trick Your Brain Into Choosing the Middle Option #Shorts" or "Stare at This Spiral — Then Look at the Still Photo #Shorts"), ending with `#Shorts`.
    - `yt_description`: 1-2 short punchy lines + a sharp personal viewer question + clean hashtags.
 3. Instagram Reels (`ig_caption`):
    - Strictly ZERO `#Shorts` or `#Short` anywhere!
@@ -313,12 +320,15 @@ def build_aesthetic_metadata(video_rec, prompt_rec, override_title="", override_
     )
     hashtag_line = " ".join(hashtags)
 
-    # Upgrade weak/generic/spam captions via Gemini when available
+    # Upgrade weak/generic/spam captions OR generic flatline YT titles via Gemini when available
     ai_pkg = None
-    if _is_weak_caption(chosen_raw_caption, concept) or re.search(r"brain\s+(?:reset|refresh)", chosen_raw_caption, flags=re.I):
+    weak_title = str(channel_pair or "pair1").lower() == "pair1" and _is_weak_yt_title(concept)
+    if weak_title or _is_weak_caption(chosen_raw_caption, concept) or re.search(r"brain\s+(?:reset|refresh)", chosen_raw_caption, flags=re.I):
+        if weak_title:
+            print(f"[Uploader] Anti-flatline guard triggered on generic Pair 1 title: '{concept[:70]}'", flush=True)
         ai_pkg = _synthesize_native_packaging(concept, base_caption, prompt_rec or {}, hashtags, channel_pair)
 
-    if ai_pkg and ai_pkg.get("yt_title") and not override_title:
+    if ai_pkg and ai_pkg.get("yt_title") and (weak_title or not override_title):
         clean_title = re.sub(r"\s+", " ", str(ai_pkg["yt_title"])).strip(" .|-")
     else:
         clean_title = re.sub(r"\s+", " ", concept).strip(" .|-")

@@ -710,6 +710,7 @@ Return ONLY valid JSON:
 
             extra_record_fields = {
                 "production_mode": prod_mode_out,
+                "optical_mode": str(render_meta.get("optical_mode") or "none"),
                 "pillar": str(target_prompt.get("pillar") or "dark_psychology"),
                 "voice": voice_data["voice"],
                 "audio_mood": audio_mood,

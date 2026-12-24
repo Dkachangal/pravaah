@@ -527,24 +527,42 @@ canvas {{ display: block; width: {WIDTH}px; height: {HEIGHT}px; }}
     ctx.textBaseline = "middle";
     ctx.fillText(badge, W * 0.5, by + 19);
 
-    // Frame-0 Instant Scroll-Stop Hook Banner (visible at FULL opacity t=0.0s .. 2.1s!)
+    // Frame-0 Instant Scroll-Stop Hook Pill (visible at FULL opacity t=0.0s .. 2.1s for IG cover & YT swipe test!)
     if (DATA.hook_banner && t <= 2.35) {{
       const fadeOut = t > 1.85 ? clamp01(1 - (t - 1.85) / 0.5) : 1.0;
+      const pop = t < 0.02 ? 1.0 : (0.94 + 0.06 * easeOutCubic(Math.min(1, t / 0.22)));
       ctx.globalAlpha = fadeOut;
       const hb = String(DATA.hook_banner).toUpperCase();
-      ctx.font = "900 44px 'Noto Sans','DejaVu Sans',sans-serif";
+      ctx.font = "900 42px 'Noto Sans','DejaVu Sans',sans-serif";
       const tw = ctx.measureText(hb).width;
-      const scale = tw > 620 ? 620 / tw : 1.0;
+      const scale = tw > 580 ? 580 / tw : 1.0;
+      const pillW = Math.min(640, tw * scale + 52);
+      const pillH = 68;
+      ctx.save();
       ctx.translate(W * 0.5, 160);
+      ctx.scale(pop, pop);
+      ctx.fillStyle = "rgba(6, 10, 22, 0.82)";
+      ctx.strokeStyle = hexToRgba(DATA.hot_color, 0.85);
+      ctx.lineWidth = 2.5;
+      roundRect(-pillW * 0.5, -pillH * 0.5, pillW, pillH, 18);
+      ctx.fill(); ctx.stroke();
+      // Vibrant neon bottom accent bar
+      const ag = ctx.createLinearGradient(-pillW * 0.35, 0, pillW * 0.35, 0);
+      ag.addColorStop(0, DATA.accent);
+      ag.addColorStop(1, DATA.hot_color);
+      ctx.fillStyle = ag;
+      roundRect(-pillW * 0.28, pillH * 0.5 - 5, pillW * 0.56, 4, 2);
+      ctx.fill();
       ctx.scale(scale, scale);
-      ctx.lineWidth = 10;
-      ctx.strokeStyle = "rgba(4,6,14,0.92)";
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = "rgba(4,6,14,0.94)";
       ctx.lineJoin = "round";
-      ctx.strokeText(hb, 0, 0);
+      ctx.strokeText(hb, 0, -1);
       ctx.fillStyle = "#ffffff";
-      ctx.shadowColor = hexToRgba(DATA.accent, 0.65);
-      ctx.shadowBlur = 22;
-      ctx.fillText(hb, 0, 0);
+      ctx.shadowColor = hexToRgba(DATA.accent, 0.72);
+      ctx.shadowBlur = 18;
+      ctx.fillText(hb, 0, -1);
+      ctx.restore();
     }}
     ctx.restore();
   }}
@@ -1333,4 +1351,5 @@ def produce_flux_episode(
         out_mp4_path=out_mp4_path,
         save_keyframes_dir=save_keyframes_dir,
     )
+    render_meta["optical_mode"] = opt_mode
     return render_meta, f"CinemaFlux 60fps ({len(images_uris)} FLUX shots, optical={opt_mode}): {plan['director_notes']}", len(images_uris)
