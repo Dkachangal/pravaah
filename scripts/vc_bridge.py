@@ -23,10 +23,6 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-import cv2
-import numpy as np
-from PIL import Image
-
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VC_SCRIPT = os.path.join(REPO_ROOT, "video_creator.py")
 
@@ -404,6 +400,9 @@ def _write_custom_shape_assets(flags: dict[str, Any], custom_points: Any, custom
 
 def _preflight_stills(flags: dict[str, Any], tmp_dir: str, qa_sheet_path: str | None = None) -> str:
     """Render 2 fast preview stills via `video_creator.py --still` to verify math/shape/visibility."""
+    import cv2
+    import numpy as np
+    from PIL import Image
     panels = []
     for idx, t_s in enumerate((0.6, 12.0)):
         out_base = os.path.join(tmp_dir, f"still_{idx}.mp4")
