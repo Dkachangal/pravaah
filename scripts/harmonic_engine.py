@@ -904,17 +904,19 @@ def _render_frame_idx(f_idx: int) -> bytes:
             # Subtle, jewel-saturated screen-blend glow (keeps every concentric ring razor sharp!)
             _blit_screen_fast(canvas, gbgr, ga, cx, cy, gain=min(0.42, gl * (0.38 if lights_out > 0.3 else 0.26)))
 
-    # 4. Grand Finale Color-Preserving Neon Bloom Halo + Rising Starlight Embers!
+    # 4. Grand Finale Color-Preserving Neon Bloom Halo (with gentle breathing shimmer!) + Glowing Starlight Embers
     if has_strong_glow and lights_out > 0.15:
+        breath = 1.0 + 0.14 * math.sin(max(0.0, t - t_first_lock) * 3.8)
         small = cv2.resize(canvas, (w // 4, h // 4), interpolation=cv2.INTER_AREA)
-        bright = np.maximum(0.0, small.astype(np.float32) - 95.0)
+        bright = np.maximum(0.0, small.astype(np.float32) - 92.0)
         bloom = cv2.GaussianBlur(bright, (21, 21), 0)
-        bloom_full = cv2.resize(bloom, (w, h), interpolation=cv2.INTER_LINEAR) * (0.36 * lights_out)
+        bloom_full = cv2.resize(bloom, (w, h), interpolation=cv2.INTER_LINEAR) * (0.36 * lights_out * breath)
         c_f = canvas.astype(np.float32)
         canvas[:] = np.clip(c_f + bloom_full * (1.0 - c_f * (1.0 / 265.0)), 0, 255).astype(np.uint8)
 
         if t > t_first_lock + 0.25:
             dt_e = t - (t_first_lock + 0.25)
+            ember_ov = np.zeros_like(canvas, dtype=np.uint8)
             for ex0, ey0, evz, esz, e_li, e_ph in embers:
                 ez = 0.04 + evz * dt_e
                 if 0.02 < ez < 1.85:
@@ -927,8 +929,16 @@ def _render_frame_idx(f_idx: int) -> bytes:
                         w, h, yaw, pitch, zoom,
                     )
                     fade_e = math.sin(math.pi * _clamp(ez / 1.85, 0.0, 1.0)) * lights_out
-                    col = tuple(int(_clamp(c * (0.55 + 0.45 * fade_e), 0, 255)) for c in _rgb_to_bgr(layer_colors_rgb[e_li]))
-                    cv2.circle(canvas, (int(esx[0]), int(esy[0])), max(1, int(round(esz * (w / 1080.0)))), col, -1, cv2.LINE_AA)
+                    twinkle = 0.72 + 0.28 * math.sin(dt_e * 7.5 + e_ph * 2.0)
+                    col_raw = _rgb_to_bgr(layer_colors_rgb[e_li])
+                    halo_col = tuple(int(_clamp(c * 0.55 * fade_e * twinkle, 0, 255)) for c in col_raw)
+                    core_col = tuple(int(_clamp((c * 0.65 + 90.0) * fade_e * twinkle, 0, 255)) for c in col_raw)
+                    r_core = max(2, int(round(esz * (w / 1080.0))))
+                    px_e, py_e = int(esx[0]), int(esy[0])
+                    cv2.circle(ember_ov, (px_e, py_e), r_core * 3, halo_col, -1, cv2.LINE_AA)
+                    cv2.circle(canvas, (px_e, py_e), r_core, core_col, -1, cv2.LINE_AA)
+            ember_blur = cv2.GaussianBlur(ember_ov, (9, 9), 0)
+            canvas[:] = np.clip(canvas.astype(np.int32) + ember_blur.astype(np.int32), 0, 255).astype(np.uint8)
 
     return canvas.tobytes()
 

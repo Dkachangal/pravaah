@@ -1195,6 +1195,17 @@ def _compute_platform_health(yt_data, ig_data):
 PAIR1_MIND_LAB_PIVOT_UTC = datetime(2026, 12, 21, 19, 45, 0, tzinfo=timezone.utc)
 
 
+def _is_pair1_harmonic_sculpture(item):
+    meta = (item.get("pravaah_meta") or {}) if isinstance(item, dict) else {}
+    if str(meta.get("production_mode") or "").lower() == "harmonic_sculpture_60fps":
+        return True
+    if "harmonic_sculpture" in str(meta.get("generation_mode") or "").lower():
+        return True
+    if str(meta.get("pillar") or "").lower() == "harmonic_sculpture":
+        return True
+    return False
+
+
 def _is_pair1_satisfy_sim(item):
     meta = (item.get("pravaah_meta") or {}) if isinstance(item, dict) else {}
     if str(meta.get("production_mode") or "").lower() == "satisfy_sim_60fps":
@@ -1240,10 +1251,10 @@ def _is_pair1_post_pivot(item, ts_key="published_at"):
 
 
 def _pair1_era(item, ts_key="published_at"):
-    """Era tag: satisfy_sim_60fps (ACTIVE Satisfy Lab) / retired_mind_lab / pre_pivot_legacy."""
-    if _is_pair1_satisfy_sim(item):
-        return "satisfy_sim_60fps"
-    if _is_pair1_cinema_flux(item) or _is_pair1_post_pivot(item, ts_key):
+    """Era tag: harmonic_sculpture_60fps (ACTIVE) / retired_mind_lab / pre_pivot_legacy."""
+    if _is_pair1_harmonic_sculpture(item):
+        return "harmonic_sculpture_60fps"
+    if _is_pair1_satisfy_sim(item) or _is_pair1_cinema_flux(item) or _is_pair1_post_pivot(item, ts_key):
         return "retired_mind_lab"
     return "pre_pivot_legacy"
 
@@ -1292,26 +1303,26 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
         ret_getter=lambda m: m.get("avg_watch_time_sec"),
     )
     if channel_pair == "pair1":
-        p1_sat_yt = [v for v in yt_videos if _pair1_era(v, "published_at") == "satisfy_sim_60fps"]
+        p1_harm_yt = [v for v in yt_videos if _pair1_era(v, "published_at") == "harmonic_sculpture_60fps"]
         p1_mind_yt = [v for v in yt_videos if _pair1_era(v, "published_at") == "retired_mind_lab"]
         p1_pre_yt = [v for v in yt_videos if _pair1_era(v, "published_at") == "pre_pivot_legacy"]
-        p1_sat_ig = [m for m in ig_media if _pair1_era(m, "timestamp") == "satisfy_sim_60fps"]
+        p1_harm_ig = [m for m in ig_media if _pair1_era(m, "timestamp") == "harmonic_sculpture_60fps"]
         p1_mind_ig = [m for m in ig_media if _pair1_era(m, "timestamp") == "retired_mind_lab"]
         p1_pre_ig = [m for m in ig_media if _pair1_era(m, "timestamp") == "pre_pivot_legacy"]
         duration_matrix = (
-            _compute_duration_matrix(p1_sat_yt)
-            if p1_sat_yt
-            else [{"note": "0 satisfy_sim_60fps YT uploads with metrics yet — fresh genre start! DO NOT apply retired Mind Lab psychology rules to Satisfy Lab physics-sandbox videos."}]
+            _compute_duration_matrix(p1_harm_yt)
+            if p1_harm_yt
+            else [{"note": "0 harmonic_sculpture_60fps YT uploads with metrics yet — fresh final genre start! DO NOT apply retired Mind Lab or 2D physics-sandbox rules to Harmonic 3D Sculptures."}]
         )
         era_summary = {
-            "satisfy_sim_60fps": {
+            "harmonic_sculpture_60fps": {
                 "youtube": _era_stats(
-                    p1_sat_yt,
+                    p1_harm_yt,
                     ret_getter=lambda v: (v.get("analytics_window") or {}).get("avg_view_percentage"),
                     dur_key="duration_sec",
                 ),
                 "instagram": _era_stats(
-                    p1_sat_ig,
+                    p1_harm_ig,
                     ret_getter=lambda m: m.get("avg_watch_time_sec"),
                 ),
             },
@@ -1434,7 +1445,7 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
     """Uses Gemini to derive strictly grounded, brutal cause-and-effect viral growth conclusions."""
     yt_digest, ig_digest, deterministic_matrices = _build_llm_digest(yt_data, ig_data, channel_pair=channel_pair)
     pair_label = (
-        "Pair 1 (Satisfy Lab — 720p 60fps Procedural Physics-Sandbox Oddly-Satisfying Videos with Synthesized Musical ASMR - @loop.smooth)"
+        "Pair 1 (Harmonic 3D Sculpture Studio — 1080p 60fps Zero-Text Mathematical Concentric Bead-Contour Pendulum-Wave Sculptures with Personalized 3D Pedestals & Velvety Melodic Audio - @loop.smooth)"
         if channel_pair == "pair1"
         else ("Pair 2 (Bouncy 3D harmonic particle-sheet wave & polyphonic ASMR - @balls.bouncy)" if channel_pair == "pair2" else channel_pair)
     )
@@ -1451,15 +1462,15 @@ def derive_strategic_observations(engine, channel_pair, yt_data, ig_data, note="
             + (f"- CURRENT KILL LIST:\n  " + "\n  ".join(f"* {k}" for k in active_kills) + "\n" if active_kills else "")
             + "CRITICAL: If an active self_rule bans sharp/high-frequency/metallic/crystal/bell clinks or favors deep jelly/rubber/bubble/handpan/marimba acoustics, NEVER recommend banned sounds in `next_trend_analyzer_directive`, `winning_formulas`, or `creative_experiments` — even if an older historical video used them! Extract transferable pacing/contrast/timing lessons instead.\n"
         )
-    dna_block = f"\nPAIR 1 SATISFY LAB DNA ATTRIBUTE LIFT TABLE:\n{dna_lift_text}\n" if (channel_pair == "pair1" and dna_lift_text) else ""
+    dna_block = f"\nPAIR 1 HARMONIC 3D SCULPTURE DNA ATTRIBUTE LIFT TABLE:\n{dna_lift_text}\n" if (channel_pair == "pair1" and dna_lift_text) else ""
 
     pair_rules = (
-        """PAIR 1 SPECIFIC CONSTRAINTS (@loop.smooth — SATISFY LAB — `satisfy_sim_60fps`):
-- Pair 1 has completely pivoted to **Satisfy Lab (`satisfy_sim_60fps`)**: 720x1280 @ 60 FPS procedural 2D rigid-body physics-sandbox oddly-satisfying videos (rotating gapped/shattering ring escapes, musical Plinko peg cascades with individual glowing keys, timed gate avalanches, pinwheels, conveyor marble runs, growing/multiplying balls, color sorters, gravity flips) paired with 100% synthesized 48kHz stereo musical ASMR (marimba, kalimba, handpan, glass, crystal, water_drop, bubble, jelly, steel_drum, custom modal tables) — ZERO voiceover, ZERO psychology/mind-lab videos!
+        """PAIR 1 SPECIFIC CONSTRAINTS (@loop.smooth — HARMONIC 3D SCULPTURE STUDIO — `harmonic_sculpture_60fps`):
+- Pair 1's FINAL locked genre is **Harmonic 3D Sculpture Studio (`harmonic_sculpture_60fps`)**: **1080x1920 @ 60 FPS** (1-try 720p60 fallback), **ZERO on-screen text**, 11–17 concentric 3D specular glossy-bead rings of brand-new procedural mathematical silhouettes (`spline_coords`, `superformula`, `polar_harmonic`, `parametric_xy`) bouncing in harmonic pendulum-wave choreographies (`classic_pendulum`, `reverse_pendulum`, `butterfly_v_wave`, `spiral_twist_wave`) onto bespoke personalized 3D pedestals (`marble_disc`, `obsidian_mirror`, `liquid_ripple_pool`, `gold_rim_plinth`, `faceted_octagon`, `terraced_altar`, `frosted_crystal`) with tailored studio backgrounds, real shadows/reflections, a glowing lights-out neon bloom finale, and velvety sample-locked `150–1,200 Hz` melodic audio (`velvet_kalimba`, `rhodes_bell`, `silk_harp`, `warm_celesta`, `rosewood_marimba`, `dream_handpan`, `felt_piano`, `glass_marimba`).
 - STRICT ERA ISOLATION (check `pair1_era_split` and each item's `era`):
-  1. `era="satisfy_sim_60fps"`: THE ONLY ACTIVE PRODUCTION ENGINE. Judge archetypes, ball styles, sound materials, tempos, densities, durations (16-32s), and hooks ONLY from `satisfy_sim_60fps` uploads and the DNA lift table!
-  2. `era="retired_mind_lab"` and `era="pre_pivot_legacy"`: COMPLETELY RETIRED. NEVER recommend psychology, mind tests, voiceovers, FLUX images, or CinemaFlux! Extract ONLY transferable IST posting-window insights from historical uploads.
-- In `next_trend_analyzer_directive` and `creative_experiments`, double down on the highest-lift `satisfy_sim_60fps` DNA attributes (archetype mechanics, sound materials, scales, ball shaders, hook types) while maintaining 100% novelty (never repeating the same contraption archetype)."""
+  1. `era="harmonic_sculpture_60fps"`: THE ONLY ACTIVE PRODUCTION ENGINE. Judge shapes, color palettes, 3D pedestals, studio backgrounds, wave choreographies, bead finishes, velvety instruments, and durations (19–28s) ONLY from `harmonic_sculpture_60fps` uploads and the DNA lift table!
+  2. `era="retired_mind_lab"` and `era="pre_pivot_legacy"`: COMPLETELY RETIRED. NEVER recommend 2D Plinko/pinwheel sandboxes, slotted ring escapes, psychology/mind tests, voiceovers, or on-screen text, and NEVER ban 3D/sphere visuals! Extract ONLY transferable IST posting-window & high-contrast color/caption lessons from historical uploads.
+- In `next_trend_analyzer_directive`, `winning_formulas`, and `creative_experiments`, double down on the highest-view **color palettes, 3D pedestals, studio backgrounds, wave modes & velvety melodic instruments** while maintaining 100% shape novelty (never repeating a silhouette)."""
         if channel_pair == "pair1"
         else """PAIR 2 SPECIFIC CONSTRAINTS (@balls.bouncy — EXTENDED UNIQUENESS LAW):
 - Pair 2 has 18 visual themes (`classic`, `neon-night`, `synthwave`, `candy`, `ocean`, `galaxy`, `sunset`, `forest`, `lava`, `ice`, `gold`, `pastel`, `monochrome`, `cyberpunk`, `aurora-ice`, `volcanic`, `emerald-matrix`, `vapor-sunset`), 33+ shapes + custom polygons, and 30 sound materials (including 10 deep jelly & tactile ASMR materials: `jelly`, `mochi`, `slime`, `handpan`, `bongo`, `tongue-drum`, `velvet`, `raindrop`, `bamboo`, `sub-marimba`, plus `rubber`, `bubble`, `thock`, `drum`, `boing`, `felt`, `marimba`, `wood`, `water`, `kalimba`, `piano`).
