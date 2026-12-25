@@ -1359,8 +1359,8 @@ def _build_llm_digest(yt_data, ig_data, channel_pair="pair1"):
                     ret_getter=lambda m: m.get("avg_watch_time_sec"),
                 ),
             },
-            "satisfy_sim_yt_count": len(p1_sat_yt),
-            "satisfy_sim_ig_count": len(p1_sat_ig),
+            "vc_bouncing_yt_count": len(p1_vc_yt),
+            "vc_bouncing_ig_count": len(p1_vc_ig),
             "retired_mind_lab_yt_count": len(p1_mind_yt),
             "pre_pivot_legacy_yt_count": len(p1_pre_yt),
         }

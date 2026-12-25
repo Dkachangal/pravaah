@@ -692,9 +692,10 @@ def select_target_video(state, channel_pair, video_id="", prompt_id="", drive_fi
         if channel_pair == "pair1":
             def _is_satisfy(it):
                 return (
-                    str(it.get("production_mode") or "").lower() == "satisfy_sim_60fps"
-                    or "satisfy_sim" in str(it.get("generation_mode") or "").lower()
-                    or str(it.get("pillar") or "").lower() == "satisfy_physics"
+                    str(it.get("production_mode") or "").lower() == "vc_bouncing_60fps"
+                    or "vc_bouncing" in str(it.get("generation_mode") or "").lower()
+                    or str(it.get("pillar") or "").lower() == "vc_bouncing"
+                    or bool(str(it.get("vc_command") or "").strip())
                 )
             for status_pref in ("publishing", "ready_in_drive", "partial_published"):
                 cands = [it for it in store_room if isinstance(it, dict) and it.get("status") == status_pref and _is_satisfy(it)]
@@ -776,6 +777,7 @@ def main():
         ig_already_done = (prior_platforms.get("instagram") or {}).get("status") == "published"
 
         # Hard zero-duplicate guard: never publish a video whose drive_file_id, prompt_id, or vc_signature was ALREADY published!
+        store_room = (state.get("store_room") or {}).get(args.channel_pair) or []
         cur_sig = str(video_rec.get("vc_signature") or (video_rec.get("dna") or {}).get("vc_signature") or "").strip().lower()
         for other in store_room:
             if not isinstance(other, dict) or other is video_rec:
