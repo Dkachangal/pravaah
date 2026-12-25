@@ -775,6 +775,27 @@ def main():
         yt_already_done = (prior_platforms.get("youtube") or {}).get("status") == "published"
         ig_already_done = (prior_platforms.get("instagram") or {}).get("status") == "published"
 
+        # Hard zero-duplicate guard: never publish a video whose drive_file_id, prompt_id, or vc_signature was ALREADY published!
+        cur_sig = str(video_rec.get("vc_signature") or (video_rec.get("dna") or {}).get("vc_signature") or "").strip().lower()
+        for other in store_room:
+            if not isinstance(other, dict) or other is video_rec:
+                continue
+            if str(other.get("video_id") or "") == str(video_id):
+                continue
+            if other.get("status") != "published":
+                continue
+            other_did = str(other.get("drive_file_id") or "").strip()
+            other_pid = str(other.get("prompt_id") or "").strip()
+            other_sig = str(other.get("vc_signature") or (other.get("dna") or {}).get("vc_signature") or "").strip().lower()
+            if (drive_file_id and other_did == drive_file_id) or (prompt_id and other_pid == prompt_id) or (cur_sig and other_sig == cur_sig):
+                # Cleanly remove duplicate file from Drive so it never clogs stock again
+                if drive_file_id:
+                    try:
+                        delete_video_from_drive(drive_file_id)
+                    except Exception:
+                        pass
+                raise RuntimeError(f"Duplicate upload blocked: matches already-published video '{other.get('video_id')}' (prompt_id={other_pid})")
+
         print(f"[Uploader] Pair={args.channel_pair} | Video='{video_id}' | DriveID='{drive_file_id}'", flush=True)
 
         local_mp4 = f"{video_id}.mp4"

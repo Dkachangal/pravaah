@@ -581,12 +581,12 @@ def main():
         if args.channel_pair == "pair2":
             raise RuntimeError("Pair 2 is managed exclusively by its own repository (bouncyVideosforPravaah); refusing to touch pair2.")
 
-        prompt_id = re.sub(r"[^a-zA-Z0-9_-]", "-", str(target_prompt.get("prompt_id") or "harmonic")).strip("-") or "harmonic"
+        prompt_id = re.sub(r"[^a-zA-Z0-9_-]", "-", str(target_prompt.get("prompt_id") or "vc")).strip("-") or "vc"
         concept_title = str(target_prompt.get("concept_title") or prompt_id)
-        prod_mode = str(target_prompt.get("production_mode") or "harmonic_sculpture_60fps").strip().lower()
-        use_harmonic = (
-            prod_mode == "harmonic_sculpture_60fps"
-            or isinstance(target_prompt.get("scene_brief"), dict)
+        prod_mode = str(target_prompt.get("production_mode") or "vc_bouncing_60fps").strip().lower()
+        use_vc = (
+            prod_mode == "vc_bouncing_60fps"
+            or bool(target_prompt.get("vc_command"))
             or args.channel_pair == "pair1"
         )
 
@@ -603,17 +603,16 @@ def main():
         extra_record_fields = {}
         rendered_resolution = f"{WIDTH}x{HEIGHT}"
 
-        if use_harmonic:
+        if use_vc:
             try:
-                from scripts import harmonic_engine as he
+                from scripts import vc_bridge as vcb
                 from scripts import satisfy_dna as sdna
             except ModuleNotFoundError:
-                import harmonic_engine as he
+                import vc_bridge as vcb
                 import satisfy_dna as sdna
 
-            print(f"[VideoGen] HARMONIC 3D SCULPTURE STUDIO (1080p60 / 720p60 fallback, 0 text) | Pair={args.channel_pair} | Prompt='{prompt_id}' ({concept_title})", flush=True)
+            print(f"[VideoGen] VIDEO_CREATOR.PY STUDIO (1080p60 -> 720p60 fallback) | Pair={args.channel_pair} | Prompt='{prompt_id}' ({concept_title})", flush=True)
 
-            # Build own-channel DNA lift + past geometric fingerprints to guarantee zero repeated shapes
             pair_sr = (state.get("store_room") or {}).get(args.channel_pair) or []
             pair_ins = (state.get("latest_insights") or {}).get(args.channel_pair) or {}
             yt_compact = ((pair_ins.get("youtube") or {}).get("videos_compact")) or pair_ins.get("top_videos") or []
@@ -621,24 +620,23 @@ def main():
             dna_lift = sdna.compute_dna_lift(pair_sr, yt_compact, ig_media)
             dna_lift_text = sdna.format_lift_for_prompt(dna_lift, max_chars=1400)
 
-            past_fps = []
-            for rec in pair_sr[-40:]:
-                if isinstance(rec, dict) and isinstance(rec.get("dna"), dict):
-                    fp = rec["dna"].get("shape_fingerprint")
-                    sn = str(rec["dna"].get("shape_name") or rec["dna"].get("archetype") or rec.get("prompt_id") or "")
-                    if isinstance(fp, list) and fp:
-                        past_fps.append((sn, fp))
+            past_sigs = []
+            for rec in pair_sr[-60:]:
+                if isinstance(rec, dict):
+                    dna_r = rec.get("dna") if isinstance(rec.get("dna"), dict) else {}
+                    sig_r = str(dna_r.get("vc_signature") or rec.get("vc_signature") or "").strip()
+                    if sig_r:
+                        past_sigs.append(sig_r)
 
-            spec_out_path = f"harmonic_spec_{prompt_id}.json"
+            spec_out_path = f"vc_spec_{prompt_id}.json"
             qa_sheet_path = f"qa_{prompt_id}.png"
-            prod = he.produce_harmonic_episode(
+            prod = vcb.produce_vc_episode(
                 engine=engine,
                 blueprint=target_prompt,
                 out_mp4_path=final_video_path,
-                wav_path=wav_path,
                 dna_lift_text=dna_lift_text,
                 self_rules=self_rules,
-                past_fingerprints=past_fps,
+                past_signatures=past_sigs,
                 spec_out_path=spec_out_path,
                 qa_sheet_path=qa_sheet_path,
             )
@@ -646,15 +644,17 @@ def main():
             director_notes = prod["director_notes"]
             dna = prod["dna"]
             sim_stats = prod["sim_stats"]
-            arch = str(dna.get("archetype") or "harmonic_contour")
-            duration_sec = round(float(render_meta.get("duration_sec") or target_prompt.get("duration_sec") or 24), 2)
+            arch = str(dna.get("archetype") or "bouncing_shape")
+            duration_sec = round(float(render_meta.get("duration_sec") or target_prompt.get("duration_sec") or 28), 2)
             rendered_resolution = str(render_meta.get("resolution") or "1080x1920")
-            gen_mode = f"harmonic_sculpture_60fps_{arch}"
+            gen_mode = f"vc_bouncing_60fps_{arch}"
 
             extra_record_fields = {
-                "production_mode": "harmonic_sculpture_60fps",
-                "pillar": "harmonic_sculpture",
+                "production_mode": "vc_bouncing_60fps",
+                "pillar": "vc_bouncing",
                 "archetype": arch,
+                "vc_command": prod.get("vc_command", ""),
+                "vc_signature": str(dna.get("vc_signature") or ""),
                 "hook_line": "",
                 "driver_tested": str(target_prompt.get("driver_tested") or "")[:200],
                 "dna": dna,

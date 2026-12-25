@@ -63,9 +63,17 @@ def dna_signature(dna: dict[str, Any] | None) -> str:
 
 
 def dna_too_similar(a: dict[str, Any] | None, b: dict[str, Any] | None) -> tuple[bool, str]:
-    """Return (is_similar, reason). Prevents recycling any shape name, silhouette, or near-identical combo."""
+    """Return (is_similar, reason). Prevents recycling any shape, CLI signature, or near-identical combo."""
     if not isinstance(a, dict) or not isinstance(b, dict) or not a or not b:
         return False, ""
+    va_sig = str(a.get("vc_signature") or "").strip().lower()
+    vb_sig = str(b.get("vc_signature") or "").strip().lower()
+    if va_sig and vb_sig and va_sig == vb_sig:
+        return True, f"identical vc_signature"
+    sa = str(a.get("shape_spec") or "").strip().lower()
+    sb = str(b.get("shape_spec") or "").strip().lower()
+    if sa and sb and sa == sb and sa != "random":
+        return True, f"same shape_spec '{sa}'"
     aa = str(a.get("shape_name") or a.get("archetype") or "").strip().lower()
     bb = str(b.get("shape_name") or b.get("archetype") or "").strip().lower()
     if aa and bb and aa == bb:
@@ -77,7 +85,6 @@ def dna_too_similar(a: dict[str, Any] | None, b: dict[str, Any] | None) -> tuple
         sim = contour_similarity(fp_a, fp_b)
         if sim >= 0.84:
             return True, f"geometric silhouette overlap ({sim:.2f})"
-    # Allow tasteful sound reuse across different shapes, but prevent near-identical visual/base/palette clones
     compare_keys = ("layout", "bg_style", "motion", "ball_style", "palette_family", "contour_mode")
     shared = []
     for k in compare_keys:

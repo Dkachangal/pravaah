@@ -11,12 +11,12 @@ on:
       niche:
         description: "Target niche provided dynamically by Pravaah Brain"
         required: false
-        default: "oddly satisfying 3D harmonic bouncing concentric bead-contour sculptures: custom mathematical patterns, spline silhouettes, superformulas & glowing lights-out pendulum-wave melodies on personalized 3D pedestals"
+        default: "oddly satisfying bouncing concentric bead-shape patterns with custom mathematical curves, harmonious colour schemes, backgrounds, textures and musical bounce audio (video_creator.py)"
         type: string
       instructions:
         description: "Specific trend analysis and prompt generation instructions from Brain"
         required: false
-        default: "Analyze live viral oddly-satisfying bouncing harmonic sculpture Shorts/Reels plus our own DNA color/sound performance lift, and invent 3 completely unique 1080p 60fps zero-text mathematical 3D bead-contour pendulum-wave sculpture blueprints with personalized backgrounds, custom pedestals, data-driven color palettes, and velvety soothing melodic sound."
+        default: "Analyze live viral oddly-satisfying bouncing-shape trends, today's date/time of year/current events, and our own channel performance lift, then author 3 completely unique video_creator.py CLI commands (25-35s, 1080p 60fps, zero on-screen text, never repeating a video)."
         type: string
       count:
         description: "Number of content prompts to generate (1-6)"

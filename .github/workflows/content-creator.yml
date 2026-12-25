@@ -48,7 +48,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           pip install --quiet --upgrade pip
-          pip install --quiet pymunk==6.11.1 numpy scipy pillow opencv-python-headless requests cryptography
+          pip install --quiet numpy scipy pillow opencv-python-headless svgpathtools imageio-ffmpeg requests cryptography
 
       - name: Preflight environment check
         env:
@@ -75,7 +75,7 @@ jobs:
           print("[Preflight] Required secrets present.")
           EOF
 
-      - name: Generate Harmonic 3D Sculpture (1080p60 / 720p60 fallback) & Upload to Google Drive
+      - name: Generate Video via video_creator.py (1080p60 -> 720p60 fallback) & Upload to Google Drive
         env:
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -98,7 +98,7 @@ jobs:
       - name: Verify rendered output files
         if: always()
         run: |
-          ls -lh *.mp4 video_generation_output.json harmonic_spec_*.json qa_*.png 2>/dev/null || true
+          ls -lh *.mp4 video_generation_output.json vc_spec_*.json qa_*.png 2>/dev/null || true
 
       - name: Upload rendered video, spec, QA sheet & metadata artifact
         if: always()
@@ -108,7 +108,7 @@ jobs:
           path: |
             *.mp4
             video_generation_output.json
-            harmonic_spec_*.json
+            vc_spec_*.json
             qa_*.png
           retention-days: 7
           if-no-files-found: ignore
